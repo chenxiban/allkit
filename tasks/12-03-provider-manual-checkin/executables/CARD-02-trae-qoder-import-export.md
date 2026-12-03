@@ -78,7 +78,7 @@ packages/allkit/
 `backgroundInit` 在 MiniMax export 之后追加 `consumePendingProviderImport`/`consumePendingProviderExport`，日志只打数量/路径。
 
 ### 3.4 `page/providers.js`
-`buildTransferBlock` 改为 provider 驱动：每次先移除旧 `#mmtransfer`，按 `isMM` 选 `pendingMinimax*` 或 `pendingProvider*`（带 `provider:p.id`）；`renderProvider` 对 `minimax-code/trae-cn/qoder-cn` 都渲染。
+`buildTransferBlock` 改为 provider 驱动：每次先移除旧 `#mmtransfer`，按 `isMM` 选 `pendingMinimax*` 或 `pendingProvider*`（带 `provider:p.id`）；`renderProvider` 对 `minimax-code/trae-cn/qoder-cn` 都渲染。导入分两步：`导入到 magpie` 发 `dryRun:true` 预览，预览成功后显示 `确认写入` 按钮，点它用已存文本发 `dryRun:false` 真正落库。
 
 ### 3.5 `page/index.html`
 副标改 `WorkBuddy、MiniMax Code、Trae CN 与 Qoder CN 的账号、积分与签到状态。`；`providers.js?v=2`。

@@ -300,10 +300,11 @@
       <div class="tf-top">
         <div class="tf-head">
           <span class="ctl-title">导入 / 导出账号</span>
-          <span class="ctl-sub">导出成 ${p.label} JSON（含令牌）；导入默认只预览，不写库。</span>
+          <span class="ctl-sub">导出成 ${p.label} JSON（含令牌）；导入先「预览」看将写多少，确认后再「确认写入」落库（自动备份）。</span>
         </div>
         <div class="tf-actions">
           <button type="button" class="btn" data-preview>导入到 magpie</button>
+          <button type="button" class="btn" data-commit hidden>确认写入</button>
           <button type="button" class="btn ghost" data-export>导出 JSON</button>
           <button type="button" class="btn ghost" data-toggle aria-expanded="false">展开</button>
         </div>
@@ -334,6 +335,20 @@
         setTimeout(() => location.reload(), 7000)
       } catch { st.textContent = '提交失败（页面没有写权限）' }
     }
+    const commitBtn = tf.querySelector('[data-commit]')
+    commitBtn.onclick = async () => {
+      try {
+        const opts = (await magpie.options.get()) || {}
+        const stored = opts[importKey]
+        if (!stored || !stored.text) { st.textContent = '没有可写入的预览内容，请重新粘贴并预览'; return }
+        const payload = isMM
+          ? { at: Date.now(), text: stored.text, dryRun: false }
+          : { at: Date.now(), provider: p.id, text: stored.text, dryRun: false }
+        await magpie.options.set({ ...opts, [importKey]: payload })
+        st.textContent = '已提交写入，宿主重载后生效…'
+        setTimeout(() => location.reload(), 7000)
+      } catch { st.textContent = '提交失败（页面没有写权限）' }
+    }
     tf.querySelector('[data-export]').onclick = async () => {
       try {
         const opts = (await magpie.options.get()) || {}
@@ -345,6 +360,7 @@
     }
     const tr = p.transfer || {}
     if (tr.lastImport) st.textContent = tr.lastImport.ok ? `上次导入：${tr.lastImport.dryRun === false ? '写入 ' + (tr.lastImport.written ?? 0) : '预览 ' + (tr.lastImport.toWrite ?? 0)} 个` : `上次导入失败：${tr.lastImport.error || ''}`
+    if (tr.lastImport && tr.lastImport.ok && tr.lastImport.dryRun !== false) commitBtn.hidden = false
     if (tr.lastExport && tr.lastExport.ok) st.append(el('div', 'mm-tf-path', `上次导出：${tr.lastExport.count ?? 0} 个 · ${tr.lastExport.file || ''}`))
     return tf
   }
