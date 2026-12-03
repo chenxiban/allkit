@@ -15,12 +15,37 @@ import { transferSummary } from './transfer.mjs'
 import { loadAccounts as engineLoadAccounts, readMagpieConfigDir } from './engine/store.mjs'
 import { fetchTasks as engineFetchTasks } from './engine/tasks.mjs'
 import { buildMinimax } from './minimax.mjs'
+import { buildExtra } from './extra-providers.mjs'
 
 // 用 fileURLToPath 而不是 URL.pathname：后者在 Windows 上给的是 "/C:/a/b"，
 // 带前导斜杠、空格还被转义成 %20，拿去做 mkdir/writeFile 会变成 "C:\C:\a\b" 而
 // ENOENT，于是 page/data.js 永远写不出来、账号页空白（issue #2 / lib/snapshot.mjs 一直是正确写法）。
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const DATA_FILE = join(HERE, '..', 'page', 'data.js')
+
+// WorkBuddy 的今日所得/消耗（供概览下那一行小字用）
+const WB_PREF = new Set(['workbuddy', 'workbuddy-ai', 'codebuddy', 'codebuddy-cn', 'codebuddy-ai'])
+function workbuddyToday() {
+  const d = new Date(Date.now() + 8 * 3600e3)
+  const today = d.toISOString().slice(0, 10)
+  let earned = 0
+  let used = 0
+  try {
+    const c = JSON.parse(readFileSync(join(CONFIG_DIR, 'credits-daily.json'), 'utf8'))
+    for (const [k, v] of Object.entries(c)) {
+      if (!WB_PREF.has(String(k).split('|')[0])) continue
+      used += Number(v?.days?.[today]) || 0
+    }
+  } catch {}
+  try {
+    const ck = JSON.parse(readFileSync(join(CONFIG_DIR, 'plugin-checkin.json'), 'utf8'))
+    for (const [k, v] of Object.entries(ck)) {
+      if (!WB_PREF.has(String(k).split('|')[0])) continue
+      if (v?.day === today && v?.outcome === 'claimed') earned += Number(v?.credit) || 0
+    }
+  } catch {}
+  return { earned: Math.round(earned * 100) / 100, used: Math.round(used * 100) / 100 }
+}
 
 const REGION_LABEL = { cn: '大陆', hmt: '港澳台', intl: '国际', unknown: '未知' }
 const HEALTH_NOTE = { ok: '可用', bad: '失效', missing: '登录态缺失', error: '检测失败', unchecked: '待实测' }
@@ -382,6 +407,7 @@ export async function viewOf({ authFile = AUTH_FILE, stateFile = STATE_FILE, now
     const liveKeys = new Set(accounts.map((a) => a.key).filter(Boolean))
     const ok = accounts.filter((a) => a.health === 'ok').length
     const sum = (k) => Math.round(accounts.reduce((s, a) => s + (Number(a[k]) || 0), 0) * 100) / 100
+    const wt = workbuddyToday()
     return {
       generatedAt: new Date(now).toISOString(),
       travel: {
@@ -417,9 +443,18 @@ export async function viewOf({ authFile = AUTH_FILE, stateFile = STATE_FILE, now
         size: sum('size'),
         cn: accounts.filter((a) => a.region === 'cn').length,
         intl: accounts.filter((a) => a.region === 'intl').length,
+        todayEarned: wt.earned,
+        todayUsed: wt.used,
       },
       accounts,
-      providers: { 'minimax-code': buildMinimax() },
+      providers: (() => {
+        const out = { 'minimax-code': buildMinimax() }
+        for (const id of ['trae-cn', 'qoder-cn']) {
+          const x = buildExtra(id)
+          if (x) out[id] = x
+        }
+        return out
+      })(),
     }
   })
 }

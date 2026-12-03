@@ -6,9 +6,9 @@ Magpie 的**聚合签到**插件：一个页面看 WorkBuddy 与 MiniMax Code �
 
 ## 它做什么
 
-- **provider tab**：顶部「聚合签到」下按 provider 切换（WorkBuddy / MiniMax Code）。
+- **provider tab**：顶部「聚合签到」下按 provider 切换（WorkBuddy / MiniMax Code / Trae CN / Qoder CN）。
 - **账号概览**：剩余/总额、已用进度、今日所得/消耗、账号可用数、最近到期；总量进度条可在「已用 / 剩余」间切换。
-- **每日签到补位**：以 Magpie 原生签名为准，已签过不重复请求；支持「立即签到」手动补签。
+- **每日签到补位**：WorkBuddy、MiniMax Code、Trae CN 由 Magpie 原生签到；MiniMax 另支持「立即签到」手动补签。Qoder CN 暂为只读展示（签到需 Qoder 设备身份，待评估）。
 - **账号导入/导出**：每个 tab 各自一套格式（WorkBuddy：wb-switch；MiniMax Code：JSON），写库前 `plugin-auth.json` 自动备份，导入默认 dry-run。
 - **卡片 / 紧凑**：紧凑行可点开看明细。
 
@@ -43,7 +43,7 @@ magpie plugin add ./packages/allkit
 
 ```
 index.mjs          插件入口：工具 + 加载时刷新快照（含写盘节流，避免本地插件热重载死循环）
-lib/               账号池、签到、用量、MiniMax 适配（minimax.mjs / minimax-checkin.mjs / minimax-transfer.mjs）、页面快照
+lib/               账号池、签到、用量、MiniMax 与通用 provider 适配（minimax*.mjs / extra-providers.mjs）、页面快照
 page/              index.html / app.js / providers.js（provider tab）/ style.css / mm.css / icon.svg
 tools/             命令行：导入、巡检、重生成快照
 ```

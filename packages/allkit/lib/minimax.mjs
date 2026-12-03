@@ -140,7 +140,7 @@ export function buildMinimax() {
     }
   }
   stats.nearestExpiry = nearest
-  return { id: 'minimax-code', label: 'MiniMax Code', generatedAt: new Date().toISOString(), accounts, stats, transfer: transferSummary() }
+  return { id: 'minimax-code', label: 'MiniMax Code', manual: true, generatedAt: new Date().toISOString(), accounts, stats, transfer: transferSummary() }
 }
 
 export { todayKey }

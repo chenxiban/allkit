@@ -1,0 +1,129 @@
+// 通用 provider 数据：给 Trae CN / Qoder CN 这类“账号 + 额度 + 日耗 + 原生签到状态”的
+// provider 生成页面快照片段。只读 magpie 已抓的官方文件，不联网、不含令牌。
+//
+// 作者：sunnychen
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { CONFIG_DIR, AUTH_FILE } from './pools.mjs'
+import { readAuth } from './store.mjs'
+
+const QUOTAS = join(CONFIG_DIR, 'quotas.json')
+const CREDITS = join(CONFIG_DIR, 'credits-daily.json')
+const CHECKIN = join(CONFIG_DIR, 'plugin-checkin.json')
+
+const CFG = {
+  'trae-cn': { label: 'Trae CN', prefix: 'trae-cn', manual: false },
+  'qoder-cn': { label: 'Qoder CN', prefix: 'qoder-cn', manual: false },
+}
+
+const num = (v) => {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : 0
+}
+const round2 = (n) => Math.round(num(n) * 100) / 100
+const parseBalance = (s) => {
+  if (typeof s === 'number') return s
+  const m = String(s ?? '').match(/-?\d+(?:\.\d+)?/)
+  return m ? Number(m[0]) : 0
+}
+function readJson(f, d) {
+  try {
+    return JSON.parse(readFileSync(f, 'utf8'))
+  } catch {
+    return d
+  }
+}
+function todayKey() {
+  const d = new Date(Date.now() + 8 * 3600e3)
+  return d.toISOString().slice(0, 10)
+}
+
+export function buildExtra(id) {
+  const cfg = CFG[id]
+  if (!cfg) return null
+  const p = cfg.prefix
+  const { store } = readAuth(AUTH_FILE)
+
+  // quotas：键 `prefix/<accountId>`，quota.user / 键后缀 作为 id
+  const qraw = readJson(QUOTAS, {})
+  const quotas = {}
+  for (const [k, v] of Object.entries(qraw)) {
+    if (String(k).split('/')[0] !== p) continue
+    const q = v?.quota ?? {}
+    const w = (q.windows ?? [])[0] ?? {}
+    const rec = { limit: num(w.limit), balance: parseBalance(q.balance) || Math.max(0, num(w.limit) - num(w.used)), plan: String(q.plan ?? '') }
+    for (const cand of [String(q.user ?? '').toLowerCase(), String(k.split('/').slice(1).join('/')).toLowerCase()].filter(Boolean)) quotas[cand] = { ...rec }
+  }
+  // credits：键 `prefix|<id>|窗口`
+  const craw = readJson(CREDITS, {})
+  const credits = {}
+  for (const [k, v] of Object.entries(craw)) {
+    const parts = String(k).split('|')
+    if (parts[0] !== p) continue
+    credits[String(parts[1] ?? '').toLowerCase()] = { used: num(v?.last?.used), total: num(v?.last?.total), days: v?.days ?? {} }
+  }
+  // checkin：键 `prefix|<账号键>`
+  const kraw = readJson(CHECKIN, {})
+  const checkins = {}
+  for (const [k, v] of Object.entries(kraw)) {
+    const i = k.indexOf('|')
+    if (i === -1 || k.slice(0, i) !== p) continue
+    checkins[k.slice(i + 1)] = { day: String(v?.day ?? ''), outcome: String(v?.outcome ?? ''), credit: num(v?.credit), streak: num(v?.streak) }
+  }
+
+  const today = todayKey()
+  const accounts = []
+  for (const [key, val] of Object.entries(store)) {
+    const kp = String(key).indexOf('#') === -1 ? String(key) : String(key).slice(0, String(key).indexOf('#'))
+    if (kp !== p) continue
+    const auth = val?.auth ?? val
+    const accountId = String(auth?.accountId ?? auth?.uid ?? '')
+    const uid = String(auth?.uid ?? '')
+    let q = {}
+    let c = {}
+    for (const cand of [...new Set([accountId.toLowerCase(), uid.toLowerCase()].filter(Boolean))]) {
+      if (!q.limit && quotas[cand]) q = quotas[cand]
+      if (!c.total && credits[cand]) c = credits[cand]
+    }
+    const limit = num(q.limit) || num(c.total)
+    const usedAbs = num(c.used)
+    const remaining = num(q.balance) || Math.max(0, limit - usedAbs)
+    const usedPct = limit > 0 ? Math.min(100, round2((usedAbs / limit) * 100)) : 0
+    const todayUsed = num(c.days?.[today])
+    const ck = checkins[key] || null
+    const isToday = Boolean(ck && ck.day === today)
+    accounts.push({
+      key,
+      uid,
+      accountId,
+      expires: num(auth?.expires),
+      plan: q.plan || '',
+      limit: round2(limit),
+      used: round2(usedAbs),
+      usedPct,
+      remaining: round2(remaining),
+      todayUsed: round2(todayUsed),
+      todayEarned: isToday && ck.outcome === 'claimed' ? round2(ck.credit) : 0,
+      checkin: ck ? { day: ck.day, outcome: ck.outcome, credit: num(ck.credit), streak: num(ck.streak), isToday } : null,
+    })
+  }
+
+  const claimed = accounts.filter((a) => a.checkin?.isToday && a.checkin.outcome === 'claimed')
+  const stats = {
+    total: accounts.length,
+    claimedToday: claimed.length,
+    totalLimit: round2(accounts.reduce((s, a) => s + a.limit, 0)),
+    totalRemaining: round2(accounts.reduce((s, a) => s + a.remaining, 0)),
+    todayEarned: round2(accounts.reduce((s, a) => s + a.todayEarned, 0)),
+    todayUsed: round2(accounts.reduce((s, a) => s + a.todayUsed, 0)),
+    maxStreak: accounts.reduce((m, a) => Math.max(m, a.checkin?.streak || 0), 0),
+  }
+  const now = Date.now()
+  stats.usable = accounts.filter((a) => !a.expires || a.expires > now).length
+  let nearest = null
+  for (const a of accounts) {
+    if (a.expires > now && (!nearest || a.expires < nearest.at)) nearest = { at: a.expires, accountId: a.accountId || a.uid, remaining: a.remaining }
+  }
+  stats.nearestExpiry = nearest
+  return { id, label: cfg.label, manual: cfg.manual, generatedAt: new Date().toISOString(), accounts, stats }
+}

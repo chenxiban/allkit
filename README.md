@@ -8,7 +8,8 @@ Allkit 补在社区登录插件后面：供应商与登录交给 Magpie 的社�
 
 ## 功能
 
-- **provider tab**：顶部「聚合签到」下按 provider 切换（WorkBuddy / MiniMax Code，可扩展）。
+- **provider tab**：顶部「聚合签到」下按 provider 切换（WorkBuddy / MiniMax Code / Trae CN / Qoder CN，可扩展）。
+- **签到能力**：WorkBuddy、MiniMax Code、Trae CN 由 Magpie 每日自动签到（MiniMax 另有「立即签到」手动补签）；Qoder CN 目前做账号+额度+消耗展示，签到受设备身份限制、待评估。
 - **账号概览**：剩余积分/总额、已用进度、今日所得/消耗、账号数与可用数、最近到期。
 - **总量进度条**：整页或单 provider 的总量，可在「已用 / 剩余」之间切换。
 - **每日签到补位**：以 Magpie 原生签名为准，已签过不重复请求；支持「立即签到」手动补签。

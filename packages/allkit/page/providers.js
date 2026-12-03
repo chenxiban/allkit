@@ -1,14 +1,14 @@
-// provider tab 切换：WorkBuddy 走 allkit(原 wbkit) 的渲染，MiniMax Code 用这里的面板。
-// 不改 wbkit 的 WorkBuddy 逻辑；MiniMax 支持卡片/紧凑（默认收起、每行「展开」）与独立导入导出。
+// provider tab 切换：WorkBuddy 走 allkit(原 wbkit) 渲染；其它 provider（MiniMax Code / Trae CN / Qoder CN）
+// 走通用面板。每个 provider 支持卡片/紧凑（默认收起、点行展开），有 manual 的才显示「立即签到」。
 //
 // 作者：sunnychen
 ;(function () {
-  const V = globalThis.ALLKIT || null
-  const mm = V?.providers?.['minimax-code'] || null
-  if (!mm) return
+  const V = globalThis.ALLKIT || {}
+  const provs = V?.providers || {}
+  const provIds = Object.keys(provs)
 
   let active = 'workbuddy'
-  let mmMode = 'used'
+  let providerMode = 'used' // 总量条口径 已用/剩余（各 provider 共用）
   let wbMode = 'used'
   let mmDensity = 'card'
 
@@ -68,18 +68,16 @@
     else document.querySelector('main')?.prepend(bar)
     return bar
   }
-
   function paintTabs() {
     const bar = makeTabs()
     bar.replaceChildren()
-    const items = [
-      { id: 'workbuddy', label: `WorkBuddy ${V?.totals?.accounts ?? (V?.accounts?.length || 0)}` },
-      { id: 'minimax-code', label: `MiniMax Code ${mm.stats?.total ?? 0}` },
-    ]
+    const items = [{ id: 'workbuddy', label: `WorkBuddy ${V?.totals?.accounts ?? (V?.accounts?.length || 0)}` }]
+    for (const id of provIds) items.push({ id, label: `${provs[id].label} ${provs[id].stats?.total ?? provs[id].accounts?.length ?? 0}` })
     for (const it of items) {
       const b = el('button', `seg-btn${it.id === active ? ' on' : ''}`, it.label)
       b.type = 'button'
-      b.setAttribute('aria-pressed', it.id === active ? 'true' : 'false')
+      b.setAttribute('role', 'tab')
+      b.setAttribute('aria-selected', it.id === active ? 'true' : 'false')
       b.onclick = () => {
         active = it.id
         render()
@@ -119,6 +117,41 @@
     return wrap
   }
 
+  function addMetric(host, k, v, subText) {
+    const b = el('div', 'ov')
+    b.append(el('div', 'ov-k', k))
+    const vv = el('div', 'ov-v')
+    vv.append(el('strong', null, String(v)))
+    if (subText) vv.append(el('span', 'ov-sub', subText))
+    b.append(vv)
+    host.append(b)
+  }
+  function metricOverview(p) {
+    const s = p.stats || {}
+    const ov = document.getElementById('overview')
+    if (!ov) return
+    ov.replaceChildren()
+    addMetric(ov, '剩余积分', fmtNum(s.totalRemaining ?? 0), `/ ${fmtNum(s.totalLimit ?? 0)} 分`)
+    addMetric(ov, '账号', String(s.total ?? p.accounts.length), `可用 ${s.usable ?? p.accounts.length}`)
+    const ne = s.nearestExpiry
+    const nearBox = el('div', 'ov')
+    nearBox.append(el('div', 'ov-k', '最近到期'))
+    const nv = el('div', 'ov-v')
+    if (ne && ne.at) {
+      const d = new Date(ne.at)
+      const pp = (x) => String(x).padStart(2, '0')
+      const dl = loginDays(ne.at)
+      nv.append(el('strong', null, `${pp(d.getMonth() + 1)}/${pp(d.getDate())} ${pp(d.getHours())}:${pp(d.getMinutes())}`))
+      nv.append(el('span', 'ov-sub', `${dl > 0 ? dl + ' 天后' : '已过期'} · …${String(ne.accountId || '').slice(-6)} 剩 ${fmtNum(ne.remaining)} 分`))
+    } else {
+      nv.append(el('strong', null, '暂无'))
+    }
+    nearBox.append(nv)
+    ov.append(nearBox)
+    ov.append(buildTotalBar(s, providerMode, (m) => { providerMode = m; renderProvider(p) }))
+    ov.append(el('div', 'mm-today-line', `今日所得 +${fmtNum(s.todayEarned ?? 0)} 分 · 今日消耗 ${fmtNum(s.todayUsed ?? 0)} 分`))
+  }
+
   function detailBlock(a) {
     const d = el('div', 'mm-detail')
     const usage = el('div', 'mm-usage')
@@ -127,12 +160,11 @@
     uh.append(el('b', null, `${a.usedPct ?? 0}%`))
     usage.append(uh)
     const bar = el('div', 'mm-bar')
-    const fill = el('span', null)
+    const fill = el('span')
     fill.style.width = `${Math.min(a.usedPct || 0, 100)}%`
     bar.append(fill)
     usage.append(bar)
     d.append(usage)
-
     const dl = loginDays(a.expires)
     const leftCls = dl == null ? '' : dl <= 0 ? 'bad' : dl <= 3 ? 'warn' : ''
     const leftText = dl == null ? '登录未知' : dl <= 0 ? '登录已过期' : `登录剩余 ${dl} 天`
@@ -140,7 +172,6 @@
     meta.append(el('span', `mm-exp ${leftCls}`.trim(), leftText))
     meta.append(el('span', 'mm-exp', `到期 ${fmtDate(a.expires)}`))
     d.append(meta)
-
     const line = el('div', 'mm-today')
     line.append(el('span', null, `今日所得 +${fmtNum(a.todayEarned)}`))
     line.append(el('span', null, `今日消耗 ${fmtNum(a.todayUsed)}`))
@@ -173,7 +204,6 @@
     return card
   }
 
-  // 紧凑行：和 wbkit 同一套 .crow 结构（余额进度条 + 状态点 + chevron，点行展开两列明细）
   function compactRow(a) {
     const row = el('div', 'crow')
     const who = el('div', 'c-who')
@@ -183,7 +213,6 @@
     const dl = loginDays(a.expires)
     names.append(el('span', 'sub', [a.plan, dl != null ? `登录态 ${dl} 天` : '登录态未知'].filter(Boolean).join(' · ')))
     who.append(names)
-
     const bal = el('div', 'c-bal')
     const balTop = el('div', 'c-bal-top')
     balTop.append(el('strong', null, fmtNum(a.remaining)), el('span', 'c-bal-sub', `/ ${fmtNum(a.limit)}`))
@@ -193,17 +222,13 @@
     fill.style.width = `${pct}%`
     meter.append(fill)
     bal.append(balTop, meter)
-
     const dots = el('div', 'c-dots')
     dots.append(dot(dl === null || dl > 0 ? 'ok' : 'warn', '登录'))
     const st = statusOf(a)
     dots.append(dot(a.checkin && a.checkin.isToday && a.checkin.outcome === 'claimed' ? 'ok' : '', st[0]))
-
     const chev = el('span', 'c-chevron')
-    chev.innerHTML =
-      '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    chev.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
     row.append(who, bal, dots, chev)
-
     const detail = el('div', 'c-detail')
     const inner = el('div', 'c-detail-in')
     const grid = el('div', 'c-detail-grid')
@@ -217,7 +242,6 @@
     inner.append(grid)
     detail.append(inner)
     detail.setAttribute('aria-hidden', 'true')
-
     let open = false
     const apply = () => {
       detail.classList.toggle('open', open)
@@ -246,13 +270,12 @@
     if (!tools) return null
     seg = el('div', 'seg')
     seg.id = 'mmdensity'
-    const items = [['card', '卡片'], ['compact', '紧凑']]
-    for (const [id, label] of items) {
+    for (const [id, label] of [['card', '卡片'], ['compact', '紧凑']]) {
       const b = el('button', `seg-btn${id === mmDensity ? ' on' : ''}`, label)
       b.type = 'button'
       b.onclick = () => {
         mmDensity = id
-        renderMinimax()
+        render()
       }
       seg.append(b)
     }
@@ -262,13 +285,10 @@
   function syncMdensity() {
     const seg = document.getElementById('mmdensity')
     if (!seg) return
-    for (const b of seg.querySelectorAll('.seg-btn')) {
-      const on = b.textContent === (mmDensity === 'compact' ? '紧凑' : '卡片')
-      b.className = `seg-btn${on ? ' on' : ''}`
-    }
+    for (const b of seg.querySelectorAll('.seg-btn')) b.className = `seg-btn${b.textContent === (mmDensity === 'compact' ? '紧凑' : '卡片') ? ' on' : ''}`
   }
 
-  function buildTransferBlock(accountsHost) {
+  function buildTransferBlock(accountsHost, p) {
     let tf = document.getElementById('mmtransfer')
     if (tf || !accountsHost) return tf
     tf = el('section', 'control transfer')
@@ -277,7 +297,7 @@
       <div class="tf-top">
         <div class="tf-head">
           <span class="ctl-title">导入 / 导出账号</span>
-          <span class="ctl-sub">导出成 MiniMax JSON（含令牌，等同密码）；导入默认只预览，不写库。</span>
+          <span class="ctl-sub">导出成 MiniMax JSON（含令牌）；导入默认只预览，不写库。</span>
         </div>
         <div class="tf-actions">
           <button type="button" class="btn" data-preview>导入到 magpie</button>
@@ -285,7 +305,7 @@
           <button type="button" class="btn ghost" data-toggle aria-expanded="false">展开</button>
         </div>
       </div>
-      <textarea class="tf-text" data-text rows="4" spellcheck="false" hidden placeholder='粘贴账号 JSON：[{"uid":"…","access":"…","refresh":"…","expires":1796312436055}]'></textarea>
+      <textarea class="tf-text" data-text rows="4" spellcheck="false" hidden placeholder='粘贴账号 JSON：[{"uid":"…","access":"…","refresh":"…"}]'></textarea>
       <div class="tf-info" data-status></div>`
     accountsHost.insertAdjacentElement('afterend', tf)
     const ta = tf.querySelector('[data-text]')
@@ -300,18 +320,13 @@
     }
     tf.querySelector('[data-preview]').onclick = async () => {
       const text = (ta.value || '').trim()
-      if (!text) {
-        st.textContent = '先把账号 JSON 粘到上面的框里（点「展开」）'
-        return
-      }
+      if (!text) { st.textContent = '先把账号 JSON 粘到上面的框里（点「展开」）'; return }
       try {
         const opts = (await magpie.options.get()) || {}
         await magpie.options.set({ ...opts, pendingMinimaxImport: { at: Date.now(), text, dryRun: true } })
         st.textContent = '已提交，宿主重载后预览…'
         setTimeout(() => location.reload(), 7000)
-      } catch {
-        st.textContent = '提交失败（页面没有写权限）'
-      }
+      } catch { st.textContent = '提交失败（页面没有写权限）' }
     }
     tf.querySelector('[data-export]').onclick = async () => {
       try {
@@ -319,61 +334,25 @@
         await magpie.options.set({ ...opts, pendingMinimaxExport: { at: Date.now() } })
         st.textContent = '已提交，宿主重载后导出…'
         setTimeout(() => location.reload(), 7000)
-      } catch {
-        st.textContent = '提交失败（页面没有写权限）'
-      }
+      } catch { st.textContent = '提交失败（页面没有写权限）' }
     }
-    const tr = mm.transfer || {}
-    if (tr.lastImport) {
-      st.textContent = tr.lastImport.ok
-        ? `上次导入：${tr.lastImport.dryRun === false ? '写入 ' + (tr.lastImport.written ?? 0) : '预览 ' + (tr.lastImport.toWrite ?? 0)} 个`
-        : `上次导入失败：${tr.lastImport.error || ''}`
-    }
+    const tr = p.transfer || {}
+    if (tr.lastImport) st.textContent = tr.lastImport.ok ? `上次导入：${tr.lastImport.dryRun === false ? '写入 ' + (tr.lastImport.written ?? 0) : '预览 ' + (tr.lastImport.toWrite ?? 0)} 个` : `上次导入失败：${tr.lastImport.error || ''}`
     if (tr.lastExport && tr.lastExport.ok) st.append(el('div', 'mm-tf-path', `上次导出：${tr.lastExport.count ?? 0} 个 · ${tr.lastExport.file || ''}`))
     return tf
   }
 
-  function renderMinimax() {
-    const ov = document.getElementById('overview')
-    if (ov) {
-      ov.replaceChildren()
-      const addMetric = (k, v, subText) => {
-        const b = el('div', 'ov')
-        b.append(el('div', 'ov-k', k))
-        const vv = el('div', 'ov-v')
-        vv.append(el('strong', null, String(v)))
-        if (subText) vv.append(el('span', 'ov-sub', subText))
-        b.append(vv)
-        ov.append(b)
-      }
-      addMetric('剩余积分', fmtNum(mm.stats.totalRemaining), `/ ${fmtNum(mm.stats.totalLimit)} 分`)
-      addMetric('账号', String(mm.stats.total ?? mm.accounts.length), `可用 ${mm.stats.usable ?? mm.accounts.length}`)
-      const ne = mm.stats.nearestExpiry
-      const nearBox = el('div', 'ov')
-      nearBox.append(el('div', 'ov-k', '最近到期'))
-      const nv = el('div', 'ov-v')
-      if (ne && ne.at) {
-        const d = new Date(ne.at)
-        const p = (x) => String(x).padStart(2, '0')
-        const dl = loginDays(ne.at)
-        nv.append(el('strong', null, `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`))
-        nv.append(el('span', 'ov-sub', `${dl > 0 ? dl + ' 天后' : '已过期'} · …${String(ne.accountId || '').slice(-6)} 剩 ${fmtNum(ne.remaining)} 分`))
-      } else {
-        nv.append(el('strong', null, '暂无'))
-      }
-      nearBox.append(nv)
-      ov.append(nearBox)
-      ov.append(buildTotalBar(mm.stats, mmMode, (m) => { mmMode = m; renderMinimax() }))
-      ov.append(el('div', 'mm-today-line', `今日所得 +${fmtNum(mm.stats.todayEarned)} 分 · 今日消耗 ${fmtNum(mm.stats.todayUsed)} 分`))
-    }
-
-    // 立即签到条
-    let bar = document.getElementById('mmcheckin')
+  function renderProvider(p) {
+    metricOverview(p)
     const accountsHost = document.getElementById('accounts')
-    if (!bar) {
-      bar = el('div', 'mm-checkinbar')
-      bar.id = 'mmcheckin'
-      bar.append(el('span', 'mm-checkin-info', `MiniMax Code：今日已签 ${mm.stats.claimedToday ?? 0} / ${mm.stats.total ?? 0}`))
+
+    // 签到条：只有支持手动签到的 provider 才给按钮；其余显示 Magpie 原生签到状态
+    let bar = document.getElementById('mmcheckin')
+    if (bar) bar.remove()
+    bar = el('div', 'mm-checkinbar')
+    bar.id = 'mmcheckin'
+    bar.append(el('span', 'mm-checkin-info', `${p.label}：今日已签 ${p.stats.claimedToday ?? 0} / ${p.stats.total ?? 0}`))
+    if (p.manual) {
       const btn = el('button', 'btn primary', '立即签到')
       btn.type = 'button'
       btn.onclick = async () => {
@@ -383,37 +362,36 @@
           const opts = (await magpie.options.get()) || {}
           await magpie.options.set({ ...opts, pendingMinimaxCheckin: { at: Date.now() } })
           setTimeout(() => window.location.reload(), 9000)
-        } catch {
-          btn.disabled = false
-          btn.textContent = '立即签到'
-        }
+        } catch { btn.disabled = false; btn.textContent = '立即签到' }
       }
       bar.append(btn)
-      if (accountsHost && accountsHost.parentNode) accountsHost.parentNode.insertBefore(bar, accountsHost)
+    } else {
+      bar.append(el('span', 'mm-checkin-info', '由 Magpie 每日自动签到'))
     }
+    if (accountsHost && accountsHost.parentNode) accountsHost.parentNode.insertBefore(bar, accountsHost)
 
-    // 密度控件（卡片/紧凑），放到列表头工具栏
     ensureMdensity()
     syncMdensity()
-
     if (accountsHost) {
       accountsHost.className = mmDensity === 'compact' ? 'rows' : 'cards'
       accountsHost.replaceChildren()
       if (mmDensity === 'compact') {
-        for (const a of mm.accounts) {
-          const [r, d] = compactRow(a)
-          accountsHost.append(r)
-          accountsHost.append(d)
-        }
+        for (const a of p.accounts) { const [r, d] = compactRow(a); accountsHost.append(r); accountsHost.append(d) }
       } else {
-        for (const a of mm.accounts) accountsHost.append(mmCard(a))
+        for (const a of p.accounts) accountsHost.append(mmCard(a))
       }
     }
     const count = document.getElementById('count')
-    if (count) count.textContent = String(mm.stats?.total ?? mm.accounts.length)
-    buildTransferBlock(accountsHost)
-    const tf = document.getElementById('mmtransfer')
-    if (tf) tf.style.display = ''
+    if (count) count.textContent = String(p.stats?.total ?? p.accounts.length)
+    const lab = document.getElementById('provLabel')
+    if (lab) lab.textContent = `${p.label} 账号`
+
+    const oldTf = document.getElementById('mmtransfer')
+    if (p.id === 'minimax-code') {
+      buildTransferBlock(accountsHost, p)
+      const tf = document.getElementById('mmtransfer')
+      if (tf) tf.style.display = ''
+    } else if (oldTf) oldTf.style.display = 'none'
   }
 
   function renderWorkbuddy() {
@@ -427,12 +405,8 @@
       if (typeof paintOverview === 'function') paintOverview()
       const ov = document.getElementById('overview')
       if (ov) {
-        ov.append(
-          buildTotalBar({ totalLimit: V?.totals?.size || 0, totalRemaining: V?.totals?.balance || 0 }, wbMode, (m) => {
-            wbMode = m
-            renderWorkbuddy()
-          }),
-        )
+        ov.append(buildTotalBar({ totalLimit: V?.totals?.size || 0, totalRemaining: V?.totals?.balance || 0 }, wbMode, (m) => { wbMode = m; renderWorkbuddy() }))
+        ov.append(el('div', 'mm-today-line', `今日所得 +${fmtNum(V?.totals?.todayEarned ?? 0)} 分 · 今日消耗 ${fmtNum(V?.totals?.todayUsed ?? 0)} 分`))
       }
       if (typeof paintAccounts === 'function') {
         const host = document.getElementById('accounts')
@@ -443,32 +417,27 @@
       if (typeof paintTravel === 'function' && document.getElementById('travel')) paintTravel()
       if (typeof paintTransfer === 'function' && document.getElementById('transfer')) paintTransfer()
       if (typeof paintFooter === 'function') paintFooter()
-    } catch (e) {
-      /* 忽略 */
-    }
+    } catch (e) {}
   }
 
   function render() {
-    const isMM = active === 'minimax-code'
+    const isWB = active === 'workbuddy'
     document.querySelectorAll('section').forEach((s) => {
       if (s.id === 'overview') return
       if (s.id === 'allkit-servicebar') return
-      if (s.id === 'mmtransfer') {
-        s.style.display = isMM ? '' : 'none'
-        return
-      }
+      if (s.id === 'mmtransfer') { s.style.display = !isWB && active === 'minimax-code' ? '' : 'none'; return }
       if (s.id === 'accounts' || s.querySelector('#accounts')) return
-      s.style.display = isMM ? 'none' : ''
+      s.style.display = isWB ? '' : 'none'
     })
     const seg = document.getElementById('seg')
-    if (seg) seg.style.display = isMM ? 'none' : ''
+    if (seg) seg.style.display = isWB ? '' : 'none'
     const dens = document.getElementById('density')
-    if (dens) dens.style.display = isMM ? 'none' : ''
+    if (dens) dens.style.display = isWB ? '' : 'none'
     const md = document.getElementById('mmdensity')
-    if (md) md.style.display = isMM ? '' : 'none'
-    document.body.classList.toggle('mm-active', isMM)
-    if (isMM) renderMinimax()
-    else renderWorkbuddy()
+    if (md) md.style.display = isWB ? 'none' : ''
+    document.body.classList.toggle('mm-active', !isWB)
+    if (isWB) renderWorkbuddy()
+    else if (provs[active]) renderProvider(provs[active])
     paintTabs()
   }
 
