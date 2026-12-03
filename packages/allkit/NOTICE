@@ -1,26 +1,14 @@
-wbkit 打包了以下 MIT 许可的第三方代码：
+Allkit 基于 wbkit（https://github.com/zseeu1/wbkit，Copyright (c) 2026 zseeu1，MIT 许可）
+改名与扩展而来。按 MIT 许可要求，保留上游与第三方代码的署名如下。
 
-lib/growth.mjs
-  magpie-workbuddy-growth-core 1.0.0 (growth.mjs)
-  https://github.com/connoryang331/magpie-workbuddy-growth
-  Copyright (c) connoryang331 — MIT
+wbkit — Copyright (c) 2026 zseeu1 — MIT
+随 wbkit 打包的第三方 MIT 代码：
 
-lib/pools.mjs, lib/importer.mjs, lib/store.mjs, lib/region.mjs, lib/snapshot.mjs, lib/wb.mjs
-  magpie-workbuddy-pool 1.0.3
-  https://github.com/xiaoli0412/magpie-workbuddy-pool
-  Copyright (c) xiaoli0412 — MIT
+  lib/growth.mjs                 magpie-workbuddy-growth-core 1.0.0  (connoryang331, MIT)
+  lib/pools.mjs 等               magpie-workbuddy-pool 1.0.3         (xiaoli0412, MIT)
+  service/, lib/engine/          magpie-workbuddy-tasks 0.2.0        (jichie, MIT)
+  lib/models.mjs, lib/wbclient.mjs  magpie-workbuddy-plus 0.4.2       (sabercomo, MIT)
 
-供应商、登录与余额显示不在本包内：那由社区插件
-@magpie-community/opencode-workbuddy-auth 提供（独立安装，MIT）。
-
-service/, lib/engine/
-  magpie-workbuddy-tasks 0.2.0
-  https://github.com/jichie/magpie-workbuddy-tasks
-  Copyright (c) jichie — MIT
-  （引擎与看板服务移植自该项目的 engine/* 与 daemon.mjs；其逻辑承自 workbuddy2api-hub / wb-proxy，随上游 MIT）
-
-lib/models.mjs, lib/wbclient.mjs
-  magpie-workbuddy-plus 0.4.2
-  https://github.com/sabercomo/magpie-workbuddy-plus
-  Copyright (c) sabercomo — MIT
-  （模型目录/套餐视图移植自该项目的 models.mjs 与 client.mjs）
+供应商、登录与余额由社区插件提供（独立安装，MIT）：
+  @magpie-community/opencode-workbuddy-auth
+  @magpie-community/opencode-minimax-auth

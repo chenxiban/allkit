@@ -1,40 +1,37 @@
-# Allkit
+# Allkit（packages/allkit）
 
-**Magpie 的聚合签到插件。** 一个页面把 WorkBuddy、MiniMax Code 等 provider 的账号、签到与用量放在一起，按 provider 分 tab 切换。
+Magpie 的**聚合签到**插件：一个页面看 WorkBuddy 与 MiniMax Code 的账号、签到与用量，按 provider 分 tab 切换。
 
-> 版本 `0.1.0` · magpie 插件 · 零 npm 依赖 · MIT · 作者 sunnychen
+> 版本 `0.1.0` · Magpie 插件 · 零 npm 依赖 · MIT · 作者 sunnychen
 
-## 它是什么
+## 它做什么
 
-Allkit 补在社区登录插件后面：供应商与登录交给社区插件（`@magpie-community/opencode-workbuddy-auth`、`@magpie-community/opencode-minimax-auth`），Allkit 负责它们没做的那半——
+- **provider tab**：顶部「聚合签到」下按 provider 切换（WorkBuddy / MiniMax Code）。
+- **账号概览**：剩余/总额、已用进度、今日所得/消耗、账号可用数、最近到期；总量进度条可在「已用 / 剩余」间切换。
+- **每日签到补位**：以 Magpie 原生签名为准，已签过不重复请求；支持「立即签到」手动补签。
+- **账号导入/导出**：每个 tab 各自一套格式（WorkBuddy：wb-switch；MiniMax Code：JSON），写库前 `plugin-auth.json` 自动备份，导入默认 dry-run。
+- **卡片 / 紧凑**：紧凑行可点开看明细。
 
-| 模块 | 说明 |
+## 数据来源（只读，不含令牌）
+
+| 数据 | 来源 |
 | --- | --- |
-| 账号页 | 每个 provider 一个 tab，列出账号、剩余/总额、已用进度、今日所得/消耗、签到状态、连签、登录态剩余时长 |
-| 每日签到补位 | 执行前先看 magpie 原生签到记录，已签过就不重复请求；支持「立即签到」手动补签 |
-| 账号池 | 导入 / 导出 / 列表 / 探活，把导出 JSON 一次写进 magpie 多账号登录态 |
-| 官方用量 | 按天 / 模型汇总请求与积分消耗（只读，不含提示词内容） |
+| 账号与到期 | `plugin-auth.json` |
+| 今日签到（所得 / 连签） | `plugin-checkin.json`（Magpie 原生签到写的） |
+| 总额 / 已用 / 剩余 / plan | `quotas.json` |
+| 今日消耗 | `credits-daily.json` 的 `days[今天]` |
+| 手动签到结果 | `allkit-minimax-checkin.json`（本插件自己发起后记录） |
 
-## 长什么样
+页面在 Magpie 沙盒 iframe 里只读快照 `page/data.js`，不联网、不含令牌。
 
-- **聚合 tab**：顶部标题「聚合签到」，下面一排 provider tab（WorkBuddy / MiniMax Code …）。
-- **卡片视图**：一行三张，大号剩余积分 + 用量进度条 + 签到/plan 胶囊 + 登录剩余天数。
-- **紧凑视图**：一行一账号，点「展开」看明细。
-- **汇总条**：总积分 / 剩余 / 今日所得 / 今日消耗，附一条可在「已用 / 剩余」间切换的总量进度条。
+## 工具（前缀 `allkit_`）
 
-## 它不做什么
-
-- 不注册 provider、不接管登录，不和社区插件抢 id。
-- 不替代 magpie 原生每日签到，只在没签过时补位，或按你点「立即签到」手动补。
-
-## 数据来源
-
-全部现取 magpie 已抓的官方数据，只读、不联网：`plugin-auth.json`、`plugin-checkin.json`、`quotas.json`、`credits-daily.json`。页面在沙盒 iframe 里只读加载时写的快照 `page/data.js`，**不含任何令牌**。
-
-## 当前状态
-
-- **WorkBuddy**：已接入（账号池、签到、立即签到、用量、卡片/紧凑）。
-- **MiniMax Code**：tab 集成中（数据读取与手动签到代码已就绪，正在并入同一页面）。
+```
+allkit_pool    --action list|import|export   账号池（默认 MiniMax Code，导入默认 dry-run）
+allkit_growth  --action status|task|school|travel|streak|daily
+allkit_models                                模型目录/套餐（只读）
+allkit_usage   --period 1d|7d|30d [--detail N]
+```
 
 ## 安装
 
@@ -45,12 +42,12 @@ magpie plugin add ./packages/allkit
 ## 目录
 
 ```
-index.mjs          插件入口：工具 + 加载时刷新快照
-lib/               账号池、签到、用量、页面快照
-page/              index.html / app.js / style.css / icon.svg（data.js 运行时生成）
+index.mjs          插件入口：工具 + 加载时刷新快照（含写盘节流，避免本地插件热重载死循环）
+lib/               账号池、签到、用量、MiniMax 适配（minimax.mjs / minimax-checkin.mjs / minimax-transfer.mjs）、页面快照
+page/              index.html / app.js / providers.js（provider tab）/ style.css / mm.css / icon.svg
 tools/             命令行：导入、巡检、重生成快照
 ```
 
 ## 许可
 
-MIT。本插件基于 wbkit（MIT，作者 zseeu1）的 WorkBuddy 能力改名与扩展而来，原始归属见 `NOTICE` 与 `LICENSE`。
+MIT © 2026 sunnychen。基于 [wbkit](https://github.com/zseeu1/wbkit)（Copyright © 2026 zseeu1，MIT）改名与扩展；上游及第三方 MIT 署名见 [`NOTICE`](./NOTICE)。

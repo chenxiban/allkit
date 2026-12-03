@@ -1,0 +1,29 @@
+Allkit 基于 wbkit（https://github.com/zseeu1/wbkit，Copyright (c) 2026 zseeu1，MIT 许可）
+改名与扩展而来。按 MIT 许可要求，保留上游与第三方代码的署名如下。
+
+wbkit — Copyright (c) 2026 zseeu1 — MIT
+随 wbkit 打包的第三方 MIT 代码：
+
+  lib/growth.mjs
+    magpie-workbuddy-growth-core 1.0.0
+    https://github.com/connoryang331/magpie-workbuddy-growth
+    Copyright (c) connoryang331 — MIT
+
+  lib/pools.mjs, lib/importer.mjs, lib/store.mjs, lib/region.mjs, lib/snapshot.mjs, lib/wb.mjs
+    magpie-workbuddy-pool 1.0.3
+    https://github.com/xiaoli0412/magpie-workbuddy-pool
+    Copyright (c) xiaoli0412 — MIT
+
+  service/, lib/engine/
+    magpie-workbuddy-tasks 0.2.0
+    https://github.com/jichie/magpie-workbuddy-tasks
+    Copyright (c) jichie — MIT
+
+  lib/models.mjs, lib/wbclient.mjs
+    magpie-workbuddy-plus 0.4.2
+    https://github.com/sabercomo/magpie-workbuddy-plus
+    Copyright (c) sabercomo — MIT
+
+供应商、登录与余额由社区插件提供（独立安装，MIT）：
+  @magpie-community/opencode-workbuddy-auth
+  @magpie-community/opencode-minimax-auth
