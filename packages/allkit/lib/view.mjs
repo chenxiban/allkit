@@ -2,7 +2,7 @@
 // 页面在沙盒里只读这个文件（它没有网络，也读不到账号）。
 //
 // 余额来自 auth.usage 用的同一个接口；写盘前只挑白名单字段，令牌一个都不留。
-import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AUTH_FILE, STATE_FILE, CONFIG_DIR } from './pools.mjs'
@@ -425,7 +425,32 @@ export async function viewOf({ authFile = AUTH_FILE, stateFile = STATE_FILE, now
 }
 
 export async function writeView(opts = {}, file = DATA_FILE) {
+  // 本地路径插件被 magpie 热监听：写 page/data.js 会触发插件重载，重载又写 → 死循环。
+  // 60 秒内已经写过就跳过（连网络查询都不做），彻底断开这个循环。
+  try {
+    const st = statSync(file)
+    if (Date.now() - st.mtimeMs < 60000) return file
+  } catch {
+    /* 没有文件就继续写 */
+  }
   const view = await viewOf({ options: opts })
+  // 内容（除 generatedAt 时间戳）没变也不写盘。
+  try {
+    const old = readFileSync(file, 'utf8')
+    const start = old.indexOf('globalThis.ALLKIT =')
+    if (start !== -1) {
+      const jsonText = old.slice(old.indexOf('=', start) + 1).trim().replace(/;\s*$/, '')
+      const oldObj = JSON.parse(jsonText)
+      const strip = (o) => {
+        const c = { ...o }
+        delete c.generatedAt
+        return JSON.stringify(c)
+      }
+      if (strip(oldObj) === strip(view)) return file
+    }
+  } catch {
+    /* 没有旧文件或解析失败，就正常写 */
+  }
   mkdirSync(dirname(file), { recursive: true })
   const body = `/* 由 allkit 生成：只有余额与元数据，没有令牌 */\nglobalThis.ALLKIT = ${JSON.stringify(view, null, 1)};\n`
   const tmp = `${file}.tmp`
