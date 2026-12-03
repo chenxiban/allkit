@@ -289,15 +289,18 @@
   }
 
   function buildTransferBlock(accountsHost, p) {
-    let tf = document.getElementById('mmtransfer')
-    if (tf || !accountsHost) return tf
-    tf = el('section', 'control transfer')
+    const prev = document.getElementById('mmtransfer')
+    if (prev) prev.remove()
+    if (!accountsHost) return null
+    const isMM = p.id === 'minimax-code'
+    const tf = el('section', 'control transfer')
     tf.id = 'mmtransfer'
+    tf.dataset.provider = p.id
     tf.innerHTML = `
       <div class="tf-top">
         <div class="tf-head">
           <span class="ctl-title">导入 / 导出账号</span>
-          <span class="ctl-sub">导出成 MiniMax JSON（含令牌）；导入默认只预览，不写库。</span>
+          <span class="ctl-sub">导出成 ${p.label} JSON（含令牌）；导入默认只预览，不写库。</span>
         </div>
         <div class="tf-actions">
           <button type="button" class="btn" data-preview>导入到 magpie</button>
@@ -311,6 +314,8 @@
     const ta = tf.querySelector('[data-text]')
     const toggle = tf.querySelector('[data-toggle]')
     const st = tf.querySelector('[data-status]')
+    const importKey = isMM ? 'pendingMinimaxImport' : 'pendingProviderImport'
+    const exportKey = isMM ? 'pendingMinimaxExport' : 'pendingProviderExport'
     toggle.onclick = () => {
       const show = ta.hidden
       ta.hidden = !show
@@ -323,7 +328,8 @@
       if (!text) { st.textContent = '先把账号 JSON 粘到上面的框里（点「展开」）'; return }
       try {
         const opts = (await magpie.options.get()) || {}
-        await magpie.options.set({ ...opts, pendingMinimaxImport: { at: Date.now(), text, dryRun: true } })
+        const payload = isMM ? { at: Date.now(), text, dryRun: true } : { at: Date.now(), provider: p.id, text, dryRun: true }
+        await magpie.options.set({ ...opts, [importKey]: payload })
         st.textContent = '已提交，宿主重载后预览…'
         setTimeout(() => location.reload(), 7000)
       } catch { st.textContent = '提交失败（页面没有写权限）' }
@@ -331,7 +337,8 @@
     tf.querySelector('[data-export]').onclick = async () => {
       try {
         const opts = (await magpie.options.get()) || {}
-        await magpie.options.set({ ...opts, pendingMinimaxExport: { at: Date.now() } })
+        const payload = isMM ? { at: Date.now() } : { at: Date.now(), provider: p.id }
+        await magpie.options.set({ ...opts, [exportKey]: payload })
         st.textContent = '已提交，宿主重载后导出…'
         setTimeout(() => location.reload(), 7000)
       } catch { st.textContent = '提交失败（页面没有写权限）' }
@@ -391,12 +398,12 @@
     const lab = document.getElementById('provLabel')
     if (lab) lab.textContent = `${p.label} 账号`
 
-    const oldTf = document.getElementById('mmtransfer')
-    if (p.id === 'minimax-code') {
+    if (p.id === 'minimax-code' || p.id === 'trae-cn' || p.id === 'qoder-cn') {
       buildTransferBlock(accountsHost, p)
-      const tf = document.getElementById('mmtransfer')
-      if (tf) tf.style.display = ''
-    } else if (oldTf) oldTf.style.display = 'none'
+    } else {
+      const oldTf = document.getElementById('mmtransfer')
+      if (oldTf) oldTf.style.display = 'none'
+    }
   }
 
   function renderWorkbuddy() {

@@ -1,6 +1,6 @@
 # Allkit（packages/allkit）
 
-Magpie 的**聚合签到**插件：一个页面看 WorkBuddy 与 MiniMax Code 的账号、签到与用量，按 provider 分 tab 切换。
+Magpie 的**聚合签到**插件：一个页面看 WorkBuddy、MiniMax Code、Trae CN 与 Qoder CN 的账号、签到与用量，按 provider 分 tab 切换。
 
 > 版本 `0.1.0` · Magpie 插件 · 零 npm 依赖 · MIT · 作者 sunnychen
 
@@ -9,7 +9,7 @@ Magpie 的**聚合签到**插件：一个页面看 WorkBuddy 与 MiniMax Code �
 - **provider tab**：顶部「聚合签到」下按 provider 切换（WorkBuddy / MiniMax Code / Trae CN / Qoder CN）。
 - **账号概览**：剩余/总额、已用进度、今日所得/消耗、账号可用数、最近到期；总量进度条可在「已用 / 剩余」间切换。
 - **每日签到补位**：WorkBuddy、MiniMax Code、Trae CN 由 Magpie 原生签到；MiniMax、Trae CN、Qoder CN 都支持「立即签到」手动补签。Trae 走官方 `checkin_credits` status/claim 接口，Qoder 走每日 `campaigns` 领取；Qoder 缺设备身份或当前没有活动时会如实回显原因（如「今日暂无每日积分活动，装上 Qoder CN 客户端 / CLI 后可能才会出现」），不伪造成功。
-- **账号导入/导出**：每个 tab 各自一套格式（WorkBuddy：wb-switch；MiniMax Code：JSON），写库前 `plugin-auth.json` 自动备份，导入默认 dry-run。
+- **账号导入/导出**：WorkBuddy 走 wb-switch；MiniMax Code、Trae CN、Qoder CN 各用本 provider 的 JSON（含令牌，可恢复登录，导出文件落 `$XDG_CONFIG_HOME/magpie/allkit-exports`）。导入默认 dry-run，写库前 `plugin-auth.json` 自动备份；Trae/Qoder 导入只动本 provider 的账号，不碰 WorkBuddy/MiniMax。
 - **卡片 / 紧凑**：紧凑行可点开看明细。
 
 ## 数据来源（只读，不含令牌）

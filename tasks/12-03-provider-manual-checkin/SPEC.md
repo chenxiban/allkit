@@ -8,7 +8,7 @@
 
 ## §0 一页纸结论
 
-给 Allkit 的 Trae CN、Qoder CN 两个 tab 补上「立即签到」手动按钮（与 MiniMax 一致），并修复 extra-provider 卡片内容溢出卡片右侧的布局 bug。已完成代码、单测、线上部署与真实接口验证；Trae 两账号线上真实返回 `done`，Qoder 因缺设备身份如实回显 `ineligible`（符合预期，CLI 后再说）。
+给 Allkit 的 Trae CN、Qoder CN 两个 tab 补上「立即签到」手动按钮（与 MiniMax 一致），修复 extra-provider 卡片内容溢出卡片右侧的布局 bug，并（用户追加）补上 Trae/Qoder 账号 JSON 导入导出、修正页头副标。CARD-01 已完成代码、单测、线上部署与真实接口验证（Trae 两账号线上返回 `done`；Qoder 因缺设备身份如实回显 `ineligible`，符合预期，CLI 后再说）；CARD-02 已完成导入导出与副标，单测 8/8、整包 96/91/5（5 项为既有环境失败）。
 
 ## §1 现状实证
 
@@ -49,4 +49,5 @@
 
 ## §6 分卡索引
 
-- `executables/CARD-01-trae-qoder-manual-checkin.md` —— 本批次唯一可独立验收边界（签到 + 布局 + 部署），状态：已执行 ✅。
+- `executables/CARD-01-trae-qoder-manual-checkin.md` —— 签到 + 布局 + 部署，状态：已执行 ✅。
+- `executables/CARD-02-trae-qoder-import-export.md` —— Trae/Qoder 账号 JSON 导入导出 + 页头副标更新（用户 m00574/m00665 追加），状态：已执行 ✅。

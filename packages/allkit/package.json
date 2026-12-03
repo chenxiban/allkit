@@ -1,7 +1,7 @@
 {
   "name": "allkit",
   "version": "0.1.0",
-  "description": "Allkit · Magpie 聚合签到插件：WorkBuddy 与 MiniMax Code 的账号、签到与用量，一个页面按 provider 分 tab 切换。签到由 magpie 原生执行，本插件补账号页、手动签到与批量导入导出。",
+  "description": "Allkit · Magpie 聚合签到插件：WorkBuddy、MiniMax Code、Trae CN 与 Qoder CN 的账号、签到与用量，一个页面按 provider 分 tab 切换。签到由 magpie 原生执行，本插件补账号页、手动签到与批量导入导出。",
   "type": "module",
   "main": "./index.mjs",
   "exports": "./index.mjs",

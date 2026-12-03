@@ -17,6 +17,7 @@ import { consumePendingImport, consumePendingExport } from './lib/transfer.mjs'
 import { consumePendingAction, runAutoTasks } from './lib/actions.mjs'
 import { consumePendingImport as consumeMinimaxImport, consumePendingExport as consumeMinimaxExport } from './lib/minimax-transfer.mjs'
 import { consumePendingProviderCheckin } from './lib/provider-checkin.mjs'
+import { consumePendingProviderImport, consumePendingProviderExport } from './lib/provider-transfer.mjs'
 
 const log = (...a) => console.log('[allkit]', ...a)
 
@@ -139,6 +140,15 @@ export const WorkBuddyKit = async (input, options) => {
       const me = consumeMinimaxExport(opts)
       if (me?.pending) log('minimax export:', me.ok ? `${me.count} 个 → ${me.file}` : me.error)
     } catch (e) { log('minimax export failed:', e?.message ?? e) }
+    // Trae / Qoder 的导入导出：日志只报数量与路径，绝不打令牌。
+    try {
+      const pi = await consumePendingProviderImport(opts)
+      if (pi?.pending) log(`provider import(${pi.provider}):`, pi.ok ? `${pi.dryRun ? 'dry-run ' : ''}${pi.toWrite ?? pi.written ?? 0} 个` : pi.error)
+    } catch (e) { log('provider import failed:', e?.message ?? e) }
+    try {
+      const pe = consumePendingProviderExport(opts)
+      if (pe?.pending) log(`provider export(${pe.provider}):`, pe.ok ? `${pe.count} 个 → ${pe.file}` : pe.error)
+    } catch (e) { log('provider export failed:', e?.message ?? e) }
     await refreshPage(opts)
   }
   if (process.env.ALLKIT_LOAD_SYNC === '1') await backgroundInit()

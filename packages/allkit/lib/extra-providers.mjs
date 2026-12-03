@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { CONFIG_DIR, AUTH_FILE } from './pools.mjs'
 import { readAuth } from './store.mjs'
 import { readManualState } from './provider-checkin.mjs'
+import { providerTransferSummary } from './provider-transfer.mjs'
 
 const QUOTAS = join(CONFIG_DIR, 'quotas.json')
 const CREDITS = join(CONFIG_DIR, 'credits-daily.json')
@@ -134,5 +135,5 @@ export function buildExtra(id) {
     if (a.expires > now && (!nearest || a.expires < nearest.at)) nearest = { at: a.expires, accountId: a.accountId || a.uid, remaining: a.remaining }
   }
   stats.nearestExpiry = nearest
-  return { id, label: cfg.label, manual: cfg.manual, generatedAt: new Date().toISOString(), accounts, stats }
+  return { id, label: cfg.label, manual: cfg.manual, generatedAt: new Date().toISOString(), accounts, stats, transfer: providerTransferSummary(id) }
 }
