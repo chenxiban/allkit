@@ -7,9 +7,9 @@
   margin: 16px 0;
 }
 
-/* MiniMax tab 时概览放 4 列 */
+/* MiniMax tab 时概览放 3 列（6 项排两行，整齐） */
 body.mm-active .overview {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 /* 总量进度条 */

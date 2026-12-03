@@ -288,13 +288,7 @@
     const ov = document.getElementById('overview')
     if (ov) {
       ov.replaceChildren()
-      const items = [
-        ['剩余积分', mm.stats.totalRemaining, '分'],
-        ['总积分', mm.stats.totalLimit, '分'],
-        ['今日所得', `+${fmtNum(mm.stats.todayEarned)}`, '分'],
-        ['今日消耗', fmtNum(mm.stats.todayUsed), '分'],
-      ]
-      for (const [k, v, u] of items) {
+      const addMetric = (k, v, u) => {
         const b = el('div', 'ov')
         b.append(el('div', 'ov-k', k))
         const vv = el('div', 'ov-v')
@@ -303,6 +297,34 @@
         b.append(vv)
         ov.append(b)
       }
+      addMetric('剩余积分', mm.stats.totalRemaining, '分')
+      addMetric('总积分', mm.stats.totalLimit, '分')
+      // 账号 / 可用
+      const accBox = el('div', 'ov')
+      accBox.append(el('div', 'ov-k', '账号'))
+      const accV = el('div', 'ov-v')
+      accV.append(el('strong', null, String(mm.stats.total ?? mm.accounts.length)))
+      accV.append(el('span', 'ov-sub', `可用 ${mm.stats.usable ?? mm.accounts.length}`))
+      accBox.append(accV)
+      ov.append(accBox)
+      addMetric('今日所得', `+${fmtNum(mm.stats.todayEarned)}`, '分')
+      addMetric('今日消耗', fmtNum(mm.stats.todayUsed), '分')
+      // 最近到期（登录）
+      const ne = mm.stats.nearestExpiry
+      const nearBox = el('div', 'ov')
+      nearBox.append(el('div', 'ov-k', '最近到期'))
+      const nearV = el('div', 'ov-v')
+      if (ne && ne.at) {
+        const d = new Date(ne.at)
+        const p = (x) => String(x).padStart(2, '0')
+        nearV.append(el('strong', null, `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`))
+        const dl = loginDays(ne.at)
+        nearV.append(el('span', 'ov-sub', `${dl > 0 ? dl + ' 天后' : '已过期'} · ${ne.accountId} 剩 ${fmtNum(ne.remaining)} 分`))
+      } else {
+        nearV.append(el('strong', null, '暂无'))
+      }
+      nearBox.append(nearV)
+      ov.append(nearBox)
       ov.append(buildTotalBar(mm.stats, mmMode, (m) => { mmMode = m; renderMinimax() }))
     }
 

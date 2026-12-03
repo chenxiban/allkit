@@ -130,6 +130,16 @@ export function buildMinimax() {
     todayUsed: round2(accounts.reduce((s, a) => s + a.todayUsed, 0)),
     maxStreak: accounts.reduce((m, a) => Math.max(m, a.checkin?.streak || 0), 0),
   }
+  // 可用：登录未过期（无到期时间也算可用）；最近到期：最早过期的账号及其剩余
+  const now = Date.now()
+  stats.usable = accounts.filter((a) => !a.expires || a.expires > now).length
+  let nearest = null
+  for (const a of accounts) {
+    if (a.expires > now && (!nearest || a.expires < nearest.at)) {
+      nearest = { at: a.expires, accountId: a.accountId || a.uid, remaining: a.remaining }
+    }
+  }
+  stats.nearestExpiry = nearest
   return { id: 'minimax-code', label: 'MiniMax Code', generatedAt: new Date().toISOString(), accounts, stats, transfer: transferSummary() }
 }
 
