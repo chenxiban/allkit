@@ -115,9 +115,11 @@ packages/allkit/
 
 ### 5.2 实测值
 
+- **git commit**：`15f0b40` `feat(allkit): Trae CN / Qoder CN 账号导入导出 + 页头副标修正`，已推 `gitee` 与 `origin`（均 `8adc0cf..15f0b40 master -> master`）。
 - `node --test test/provider-transfer.test.mjs`：`tests 8 / pass 8 / fail 0`。
 - 整包 `node --test`：`tests 96 / pass 91 / fail 5`，失败项与 CARD-01 记录的既有 5 项一致（adopt×2、config-path、importer-rename、view），无新增。
-- 预览页（`127.0.0.1:8137`，UTF-8 服务）点击 Trae/Qoder：`transferProvider` 分别为 `trae-cn`/`qoder-cn`，导入块可见，按钮 `导入到 magpie / 导出 JSON / 展开`；`立即签到` 按钮存在；卡片 `overflow:false`；副标含「Trae CN 与 Qoder CN」。截图见交付。
+- 预览页（`127.0.0.1:8137`，UTF-8 服务）点击 Trae/Qoder：`transferProvider` 分别为 `trae-cn`/`qoder-cn`，导入块可见，按钮 `导入到 magpie / 导出 JSON / 展开`；`立即签到` 按钮存在；卡片 `overflow:false`；副标含「Trae CN 与 Qoder CN」。
+- **线上实测**（部署后经 SSH 隧道 `13430→magpie web 3430`，`view=plugin-allkit` 内嵌 iframe）：容器内 `buildExtra('trae-cn')`/`('qoder-cn')` 返回 `manual=true`、`transfer={"lastImport":null,"lastExport":null}`；线上页面点 Trae/Qoder tab，导入块可见、`立即签到` 在、卡片 `overflow:false`、副标含 Trae/Qoder（Playwright 帧内 evaluate 确认）。部署备份：`/opt/backups/allkit/allkit-config-20261203-154344.tar.gz`（1.6M）。
 
 ### 5.3 与卡面的偏差
 
@@ -127,8 +129,8 @@ packages/allkit/
 
 ### 5.4 遗留
 
-- 部署上线后需再对线上 magpie 页面 Playwright 复核一次。
 - Qoder 导入的账号若无有效 deviceToken，签到仍会如实失败（预期）。
+- 导入/导出的「写库 + 宿主重载」链路已在线上走通入口；真实批量导入待用户提供账号 JSON 后再跑一次端到端。
 
 ---
 
