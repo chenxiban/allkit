@@ -16,6 +16,7 @@ import { maybeTravel, consumePendingTravel } from './lib/pet.mjs'
 import { consumePendingImport, consumePendingExport } from './lib/transfer.mjs'
 import { consumePendingAction, runAutoTasks } from './lib/actions.mjs'
 import { consumePendingImport as consumeMinimaxImport, consumePendingExport as consumeMinimaxExport } from './lib/minimax-transfer.mjs'
+import { consumePendingProviderCheckin } from './lib/provider-checkin.mjs'
 
 const log = (...a) => console.log('[allkit]', ...a)
 
@@ -124,6 +125,10 @@ export const WorkBuddyKit = async (input, options) => {
       const auto = await runAutoTasks(opts)
       if (auto?.ran) log(`autoTasks: ${auto.results.map((r) => `${r.nickname}=${r.ok ? '+' + r.credit : 'fail'}`).join(' ')}`)
     } catch (e) { log('autoTasks failed:', e?.message ?? e) }
+    try {
+      const pc = await consumePendingProviderCheckin(opts)
+      if (pc?.pending) log(`providerCheckin(${pc.provider}): ${(pc.results ?? []).map((x) => `${x.accountId}=${x.outcome}`).join(' ')}`)
+    } catch (e) { log('providerCheckin failed:', e?.message ?? e) }
     await checkinTick(opts, 'load')
     await travelTick(opts, 'load')
     try {

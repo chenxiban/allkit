@@ -113,6 +113,39 @@ body.mm-active .overview {
   gap: 10px;
 }
 
+/* extra-provider 卡片曾被长账号名（36 位 uuid）把内部网格轨道撑到 536px，比卡片本身
+ * （三列 .cards 下约 365px）还宽，内容直接溢出到卡片外。强制轨道可收缩，名称省略。 */
+.mm-card {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.mm-card .card-top {
+  min-width: 0;
+}
+
+.mm-card .who {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mm-card .names {
+  min-width: 0;
+}
+
+.mm-card .names strong,
+.mm-card .names .sub {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mm-card .flags {
+  flex: 0 0 auto;
+}
+
 .mm-rem {
   display: flex;
   flex-direction: column;

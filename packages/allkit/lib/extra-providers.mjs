@@ -6,14 +6,15 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CONFIG_DIR, AUTH_FILE } from './pools.mjs'
 import { readAuth } from './store.mjs'
+import { readManualState } from './provider-checkin.mjs'
 
 const QUOTAS = join(CONFIG_DIR, 'quotas.json')
 const CREDITS = join(CONFIG_DIR, 'credits-daily.json')
 const CHECKIN = join(CONFIG_DIR, 'plugin-checkin.json')
 
 const CFG = {
-  'trae-cn': { label: 'Trae CN', prefix: 'trae-cn', manual: false },
-  'qoder-cn': { label: 'Qoder CN', prefix: 'qoder-cn', manual: false },
+  'trae-cn': { label: 'Trae CN', prefix: 'trae-cn', manual: true },
+  'qoder-cn': { label: 'Qoder CN', prefix: 'qoder-cn', manual: true },
 }
 
 const num = (v) => {
@@ -72,6 +73,8 @@ export function buildExtra(id) {
   }
 
   const today = todayKey()
+  // 本插件手动签到的结果（allkit-provider-checkin.json），按 provider 取当天记录。
+  const manual = readManualState().byProvider?.[p] || {}
   const accounts = []
   for (const [key, val] of Object.entries(store)) {
     const kp = String(key).indexOf('#') === -1 ? String(key) : String(key).slice(0, String(key).indexOf('#'))
@@ -90,7 +93,13 @@ export function buildExtra(id) {
     const remaining = num(q.balance) || Math.max(0, limit - usedAbs)
     const usedPct = limit > 0 ? Math.min(100, round2((usedAbs / limit) * 100)) : 0
     const todayUsed = num(c.days?.[today])
-    const ck = checkins[key] || null
+    // 原生 plugin-checkin 状态 + 本插件手动签到结果：手动结果优先（同日且 claimed/done 才覆盖）。
+    const nat = checkins[key] || null
+    const man = manual[key] || null
+    const manualToday = man && man.day === today && (man.outcome === 'claimed' || man.outcome === 'done')
+    const ck = manualToday
+      ? { day: man.day, outcome: man.outcome, credit: num(man.credit), streak: num(man.streak) || num(nat?.streak) }
+      : nat
     const isToday = Boolean(ck && ck.day === today)
     accounts.push({
       key,

@@ -360,7 +360,12 @@
         btn.textContent = '已提交…'
         try {
           const opts = (await magpie.options.get()) || {}
-          await magpie.options.set({ ...opts, pendingMinimaxCheckin: { at: Date.now() } })
+          // MiniMax 走自己的 pending 键；其余通用 provider（Trae/Qoder）走 pendingCheckin + provider 标识，
+          // 由 index.mjs 里的 consumePendingProviderCheckin 消费。
+          const next = p.id === 'minimax-code'
+            ? { ...opts, pendingMinimaxCheckin: { at: Date.now() } }
+            : { ...opts, pendingCheckin: { at: Date.now(), provider: p.id } }
+          await magpie.options.set(next)
           setTimeout(() => window.location.reload(), 9000)
         } catch { btn.disabled = false; btn.textContent = '立即签到' }
       }
