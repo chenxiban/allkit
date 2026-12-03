@@ -43,6 +43,20 @@
     const m = s.match(/[A-Za-z]/)
     return m ? m[0].toUpperCase() : s.slice(0, 1) || '?'
   }
+  const dot = (cls, title) => {
+    const d = el('span', `c-dot ${cls}`)
+    d.title = title
+    return d
+  }
+  function secKV(title, pairs) {
+    const w = el('div', 'c-sec')
+    w.append(el('div', 'c-sec-h', title))
+    for (const p of pairs) {
+      if (p == null || p === '') continue
+      w.append(el('div', 'c-kv', p))
+    }
+    return w
+  }
 
   function makeTabs() {
     let bar = document.getElementById('ptabs')
@@ -159,35 +173,70 @@
     return card
   }
 
-  // 紧凑行：默认收起，点「展开」看明细
-  function mmRow(a) {
-    const row = el('article', 'mm-row')
-    row.setAttribute('aria-expanded', 'false')
-    const top = el('div', 'mm-row-top')
-    top.append(el('div', 'avatar', initial(a)))
-    const names = el('div', 'mm-row-name')
+  // 紧凑行：和 wbkit 同一套 .crow 结构（余额进度条 + 状态点 + chevron，点行展开两列明细）
+  function compactRow(a) {
+    const row = el('div', 'crow')
+    const who = el('div', 'c-who')
+    who.append(el('span', 'avatar sm', initial(a)))
+    const names = el('div', 'c-names')
     names.append(el('strong', null, a.accountId || a.uid || a.key))
-    names.append(el('span', 'sub', a.uid || a.key))
-    top.append(names)
-    const rem = el('div', 'mm-row-rem')
-    rem.append(el('strong', null, fmtNum(a.remaining)))
-    rem.append(el('span', null, `剩余/共 ${fmtNum(a.limit)}`))
-    top.append(rem)
+    const dl = loginDays(a.expires)
+    names.append(el('span', 'sub', [a.plan, dl != null ? `登录态 ${dl} 天` : '登录态未知'].filter(Boolean).join(' · ')))
+    who.append(names)
+
+    const bal = el('div', 'c-bal')
+    const balTop = el('div', 'c-bal-top')
+    balTop.append(el('strong', null, fmtNum(a.remaining)), el('span', 'c-bal-sub', `/ ${fmtNum(a.limit)}`))
+    const meter = el('div', 'c-bal-meter')
+    const fill = el('span')
+    const pct = a.limit > 0 ? Math.max(2, Math.min(100, (a.remaining / a.limit) * 100)) : 2
+    fill.style.width = `${pct}%`
+    meter.append(fill)
+    bal.append(balTop, meter)
+
+    const dots = el('div', 'c-dots')
+    dots.append(dot(dl === null || dl > 0 ? 'ok' : 'warn', '登录'))
     const st = statusOf(a)
-    top.append(el('span', `pill ${st[1]}`, st[0]))
-    const btn = el('button', 'mm-row-expand', '展开')
-    btn.type = 'button'
-    btn.onclick = () => {
-      const on = row.classList.toggle('expanded')
-      row.setAttribute('aria-expanded', on ? 'true' : 'false')
-      btn.textContent = on ? '收起' : '展开'
+    dots.append(dot(a.checkin && a.checkin.isToday && a.checkin.outcome === 'claimed' ? 'ok' : '', st[0]))
+
+    const chev = el('span', 'c-chevron')
+    chev.innerHTML =
+      '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    row.append(who, bal, dots, chev)
+
+    const detail = el('div', 'c-detail')
+    const inner = el('div', 'c-detail-in')
+    const grid = el('div', 'c-detail-grid')
+    const left = el('div', 'c-col')
+    left.append(secKV('登录态', [`到期 ${fmtDate(a.expires)}`, dl != null ? `剩 ${dl} 天` : '']))
+    left.append(secKV('用量', [`已用 ${fmtNum(a.used)} / ${fmtNum(a.limit)}`, `${a.usedPct ?? 0}%`]))
+    const right = el('div', 'c-col')
+    right.append(secKV('每日签到', [st[0], a.checkin ? `连签 ${a.checkin.streak || 0} 天` : '']))
+    right.append(secKV('今日', [`所得 +${fmtNum(a.todayEarned)}`, `消耗 ${fmtNum(a.todayUsed)}`]))
+    grid.append(left, right)
+    inner.append(grid)
+    detail.append(inner)
+    detail.setAttribute('aria-hidden', 'true')
+
+    let open = false
+    const apply = () => {
+      detail.classList.toggle('open', open)
+      detail.setAttribute('aria-hidden', String(!open))
+      row.setAttribute('aria-expanded', String(open))
+      chev.style.transform = open ? 'rotate(90deg)' : ''
     }
-    top.append(btn)
-    row.append(top)
-    const det = el('div', 'mm-row-detail')
-    det.append(detailBlock(a))
-    row.append(det)
-    return row
+    row.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return
+      open = !open
+      apply()
+    })
+    chev.addEventListener('click', (e) => {
+      e.stopPropagation()
+      open = !open
+      apply()
+    })
+    apply()
+    return [row, detail]
   }
 
   function ensureMdensity() {
@@ -313,13 +362,13 @@
       const ne = mm.stats.nearestExpiry
       const nearBox = el('div', 'ov')
       nearBox.append(el('div', 'ov-k', '最近到期'))
-      const nearV = el('div', 'ov-v')
+      const nearV = el('div', 'ov-v mm-near')
       if (ne && ne.at) {
         const d = new Date(ne.at)
         const p = (x) => String(x).padStart(2, '0')
         nearV.append(el('strong', null, `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`))
         const dl = loginDays(ne.at)
-        nearV.append(el('span', 'ov-sub', `${dl > 0 ? dl + ' 天后' : '已过期'} · ${ne.accountId} 剩 ${fmtNum(ne.remaining)} 分`))
+        nearV.append(el('span', 'ov-sub', `${dl > 0 ? dl + ' 天后' : '已过期'} · ${ne.accountId} · 剩 ${fmtNum(ne.remaining)} 分`))
       } else {
         nearV.append(el('strong', null, '暂无'))
       }
@@ -358,9 +407,17 @@
     syncMdensity()
 
     if (accountsHost) {
-      accountsHost.className = mmDensity === 'compact' ? 'mm-rows' : 'cards'
+      accountsHost.className = mmDensity === 'compact' ? 'rows' : 'cards'
       accountsHost.replaceChildren()
-      for (const a of mm.accounts) accountsHost.append(mmDensity === 'compact' ? mmRow(a) : mmCard(a))
+      if (mmDensity === 'compact') {
+        for (const a of mm.accounts) {
+          const [r, d] = compactRow(a)
+          accountsHost.append(r)
+          accountsHost.append(d)
+        }
+      } else {
+        for (const a of mm.accounts) accountsHost.append(mmCard(a))
+      }
     }
     const count = document.getElementById('count')
     if (count) count.textContent = String(mm.stats?.total ?? mm.accounts.length)

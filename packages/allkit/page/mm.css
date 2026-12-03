@@ -34,6 +34,13 @@ body.mm-active .overview {
   color: var(--muted);
 }
 
+/* 最近到期：日期在上、说明在下，避免挤成两行 */
+.mm-near {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
 .mm-bar {
   height: 8px;
   border-radius: 999px;
