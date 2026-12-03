@@ -41,6 +41,18 @@ body.mm-active .overview {
   gap: 2px;
 }
 
+/* 概览数值不换行；今日所得/消耗 收成一行小字 */
+.overview .ov-v strong {
+  white-space: nowrap;
+}
+
+.mm-today-line {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
 .mm-bar {
   height: 8px;
   border-radius: 999px;
