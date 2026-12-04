@@ -1,0 +1,223 @@
+// 账号保活核心模块的单测：不联网、不写真实配置目录，全部用临时文件和注入的 fetch。
+// 作者：sunnychen
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  earliestExpiryAt,
+  jitterMs,
+  nextDueAt,
+  isDue,
+  planDue,
+  resolveGatewayBase,
+  pickModel,
+  probeOnce,
+  runOnce,
+  readKeepaliveState,
+  writeKeepaliveState,
+  keepaliveSummary,
+  uaFor,
+  DEFAULT_USER_AGENTS,
+  DEFAULT_SETTINGS,
+} from '../lib/provider-keepalive.mjs'
+
+const MIN = 60_000
+const HOUR = 3_600_000
+
+function tmpFile() {
+  const dir = mkdtempSync(join(tmpdir(), 'allkit-ka-'))
+  return { dir, file: join(dir, 'state.json') }
+}
+
+test('earliestExpiryAt 取 access 与 refresh 中较小且非零的那个', () => {
+  assert.equal(earliestExpiryAt({ expires: 1000, refreshExpiresAt: 500 }), 500)
+  assert.equal(earliestExpiryAt({ expires: 1000, refreshExpiresAt: 0 }), 1000)
+  assert.equal(earliestExpiryAt({ expires: 0, refreshExpiresAt: 0 }), null)
+  assert.equal(earliestExpiryAt({}), null)
+})
+
+test('jitterMs 稳定且在 ±span 内', () => {
+  const a = jitterMs('trae-cn#1', 12345, 600)
+  const b = jitterMs('trae-cn#1', 12345, 600)
+  assert.equal(a, b)
+  assert.ok(a >= -600_000 && a <= 600_000)
+  const c = jitterMs('qoder-cn#2', 12345, 600)
+  assert.ok(c >= -600_000 && c <= 600_000)
+  assert.equal(jitterMs('x', 1, 0), 0)
+})
+
+test('nextDueAt 已知到期：排到 expiry-lead-safety 附近且早于到期', () => {
+  const now = 1_000_000_000_000
+  const acc = { key: 'trae-cn#a', provider: 'trae-cn', expires: now + 5 * HOUR }
+  const due = nextDueAt(acc, { jitterSec: 0 }, now, now)
+  assert.equal(due, now + 5 * HOUR - 11 * MIN)
+  assert.ok(due < acc.expires)
+})
+
+test('nextDueAt 未知到期：走 unknownInterval 兜底', () => {
+  const now = 1_000_000_000_000
+  const due = nextDueAt({ key: 'x', provider: 'y' }, { jitterSec: 0 }, now, now)
+  assert.equal(due, now + DEFAULT_SETTINGS.unknownIntervalMs)
+})
+
+test('nextDueAt 已过点：改为 retry 之后，避免紧循环', () => {
+  const now = 1_000_000_000_000
+  const acc = { key: 'qoder-cn#a', provider: 'qoder-cn', expires: now + 60_000 }
+  const due = nextDueAt(acc, { jitterSec: 0 }, now, now)
+  assert.equal(due, now + DEFAULT_SETTINGS.retryMs)
+})
+
+test('isDue 依据状态里的 nextDueAt', () => {
+  const now = 1_000_000_000_000
+  const acc = { key: 'k', provider: 'trae-cn', expires: now + HOUR }
+  assert.equal(isDue(acc, { byAccount: { k: { nextDueAt: now - 1 } } }, {}, now), true)
+  assert.equal(isDue(acc, { byAccount: { k: { nextDueAt: now + MIN } } }, {}, now), false)
+})
+
+test('planDue 按紧急度排序并受 maxPerCycle 限制', () => {
+  const now = 1_000_000_000_000
+  const accounts = [
+    { key: 'a', provider: 'trae-cn', expires: now + 3 * HOUR },
+    { key: 'b', provider: 'trae-cn', expires: now + 1 * HOUR },
+    { key: 'c', provider: 'trae-cn', expires: now + 2 * HOUR },
+  ]
+  const state = { byAccount: { a: { nextDueAt: now - 10 }, b: { nextDueAt: now - 20 }, c: { nextDueAt: now - 5 } } }
+  const plan = planDue(accounts, state, { maxPerCycle: 2 }, now)
+  assert.equal(plan.length, 2)
+  assert.deepEqual(plan.map((p) => p.account.key), ['b', 'a'])
+})
+
+test('resolveGatewayBase 默认 3425，MAGPIE_ADDR 可解析端口，settings 优先', () => {
+  assert.equal(resolveGatewayBase({}, {}), 'http://127.0.0.1:3425')
+  assert.equal(resolveGatewayBase({}, { MAGPIE_ADDR: '[::]:3456' }), 'http://127.0.0.1:3456')
+  assert.equal(resolveGatewayBase({ gatewayBase: 'http://gw:9000/' }, {}), 'http://gw:9000')
+})
+
+test('pickModel 覆盖 > 首选 > 运行时 models 列表', async () => {
+  assert.equal(await pickModel('workbuddy', {}, '', async () => ({})), 'workbuddy/hy4flash-free')
+  assert.equal(await pickModel('trae-cn', { modelOverrides: { 'trae-cn': 'trae-cn/x' } }, '', async () => ({})), 'trae-cn/x')
+  const fetchToList = async () => ({ ok: true, json: async () => ({ data: [{ id: 'misc/a' }, { id: 'other/b' }] }) })
+  assert.equal(await pickModel('other', {}, 'http://x', fetchToList), 'other/b')
+})
+
+test('probeOnce 无模型直接 skipped', async () => {
+  const r = await probeOnce({ base: 'http://x', model: '' })
+  assert.equal(r.outcome, 'skipped')
+  assert.equal(r.ok, false)
+})
+
+test('probeOnce 命中 renewed 头', async () => {
+  const fetchStub = async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: (k) => (k === 'x-magpie-sign-in' ? 'renewed' : null) },
+    text: async () => '{"ok":true}',
+  })
+  const r = await probeOnce({ base: 'http://x', model: 'workbuddy/hy4flash-free', fetchImpl: fetchStub })
+  assert.equal(r.ok, true)
+  assert.equal(r.outcome, 'renewed')
+  assert.equal(r.signIn, 'renewed')
+})
+
+test('runOnce 关闭时不动', async () => {
+  const { dir, file } = tmpFile()
+  try {
+    const r = await runOnce({ accounts: [], settings: { enabled: false }, now: Date.now(), file })
+    assert.equal(r.ran, false)
+    assert.equal(r.disabled, true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('runOnce 续上：状态写入 renewed，attempts+1，nextDueAt 前移', async () => {
+  const { dir, file } = tmpFile()
+  try {
+    const now = 1_000_000_000_000
+    const accounts = [{ key: 'trae-cn#a', provider: 'trae-cn', accountId: 'a', expires: now + 5 * MIN }]
+    const state = { settings: { enabled: true, jitterSec: 0 }, byAccount: { 'trae-cn#a': { nextDueAt: now - 1 } }, events: [] }
+    const fetchStub = async () => ({ ok: true, status: 200, headers: { get: () => 'renewed' }, text: async () => '{}' })
+    const r = await runOnce({ accounts, settings: { enabled: true, jitterSec: 0 }, state, now, fetchImpl: fetchStub, modelFor: () => 'trae-cn/glm-5.3-flash', base: 'http://x', file })
+    assert.equal(r.ran, true)
+    assert.equal(r.renewed, 1)
+    const reloaded = readKeepaliveState(file)
+    assert.equal(reloaded.byAccount['trae-cn#a'].renewals, 1)
+    assert.equal(reloaded.byAccount['trae-cn#a'].lastOutcome, 'renewed')
+    assert.equal(reloaded.byAccount['trae-cn#a'].attempts, 1)
+    assert.ok(reloaded.byAccount['trae-cn#a'].nextDueAt > now)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('runOnce 失败：记 failed + 错误，不抛', async () => {
+  const { dir, file } = tmpFile()
+  try {
+    const now = 1_000_000_000_000
+    const accounts = [{ key: 'k', provider: 'qoder-cn', expires: now + 2 * MIN }]
+    const state = { settings: { enabled: true, jitterSec: 0 }, byAccount: { k: { nextDueAt: now - 1 } }, events: [] }
+    const fetchStub = async () => ({ ok: false, status: 500, headers: { get: () => null }, text: async () => 'boom' })
+    const r = await runOnce({ accounts, settings: { enabled: true, jitterSec: 0 }, state, now, fetchImpl: fetchStub, modelFor: () => 'qoder-cn/qfmodel', base: 'http://x', file })
+    assert.equal(r.renewed, 0)
+    assert.equal(r.attempted[0].outcome, 'failed')
+    const reloaded = readKeepaliveState(file)
+    assert.equal(reloaded.byAccount.k.lastOutcome, 'failed')
+    assert.equal(reloaded.byAccount.k.renewals, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('keepaliveSummary 按 provider 聚合', () => {
+  const state = {
+    settings: { enabled: true },
+    byAccount: {
+      a: { provider: 'trae-cn', attempts: 2, renewals: 1, lastAttemptAt: 10, lastOutcome: 'renewed' },
+      b: { provider: 'trae-cn', attempts: 1, renewals: 0, lastAttemptAt: 20, lastOutcome: 'ok' },
+      c: { provider: 'qoder-cn', attempts: 1, renewals: 0, lastAttemptAt: 5, lastOutcome: 'failed' },
+    },
+  }
+  const s = keepaliveSummary(state)
+  assert.equal(s.enabled, true)
+  assert.equal(s.byProvider['trae-cn'].attempts, 3)
+  assert.equal(s.byProvider['trae-cn'].renewals, 1)
+  assert.equal(s.byProvider['trae-cn'].lastAt, 20)
+  assert.equal(s.byProvider['qoder-cn'].lastOutcome, 'failed')
+})
+
+test('write/read 状态往返（含事件上限）', () => {
+  const { dir, file } = tmpFile()
+  try {
+    const events = Array.from({ length: 80 }, (_, i) => ({ at: i }))
+    const out = writeKeepaliveState({ settings: { enabled: true }, byAccount: { k: { provider: 'trae-cn' } }, events }, file)
+    assert.equal(out.events.length, 50)
+    const back = readKeepaliveState(file)
+    assert.equal(back.settings.enabled, true)
+    assert.equal(back.byAccount.k.provider, 'trae-cn')
+    assert.equal(back.events.length, 50)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('uaFor 取各家客户端 UA，可被设置覆盖', () => {
+  assert.equal(uaFor('workbuddy', {}), 'WorkBuddy/5.9.3')
+  assert.equal(uaFor('minimax-code', {}), DEFAULT_USER_AGENTS['minimax-code'])
+  assert.equal(uaFor('trae-cn', {}), 'VSCode 1.107.1 (TRAE SOLO CN)')
+  assert.equal(uaFor('qoder-cn', {}), 'Qoder')
+  assert.equal(uaFor('trae-cn', { userAgents: { 'trae-cn': 'X/1' } }), 'X/1')
+  assert.equal(uaFor('unknown-provider', {}), 'Mozilla/5.0')
+})
+
+test('probeOnce 把 provider 的 UA 带进请求头', async () => {
+  let seen = null
+  const fetchStub = async (url, opts) => {
+    seen = opts
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' }
+  }
+  await probeOnce({ base: 'http://x', model: 'qoder-cn/qfmodel', fetchImpl: fetchStub, ua: uaFor('qoder-cn', {}) })
+  assert.equal(seen.headers['User-Agent'], 'Qoder')
+  assert.equal(seen.headers['Content-Type'], 'application/json')
+})

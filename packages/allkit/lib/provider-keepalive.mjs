@@ -1,0 +1,284 @@
+// 账号保活核心：把「快到期就用该账号发一个最小请求，让上游插件自己 refresh」这件事，
+// 做成一个不依赖页面、可被后台定时循环单步调用的纯逻辑模块。
+//
+// 为什么要独立成模块：magpie 的每个 provider 插件都提供 `auth.refresh`，但只有
+// 「经网关真正发一次请求」时才会被触发（插件在 requests/models/usage 前刷新）。
+// Allkit 自己没有 `client.auth.refresh`，所以保活只能落成「发最小请求」。
+// 本模块只负责：算到期、算下次该什么时候发、发一次、把结果记到状态文件。
+// 真正的定时循环在后续卡片接进来（每 5 分钟 tick 调用 runOnce）。
+//
+// 作者：sunnychen
+import { readFileSync, mkdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { CONFIG_DIR } from './pools.mjs'
+import { atomicJson } from './store.mjs'
+
+// 状态文件名固定在 magpie 配置目录下，和 allkit 其它状态文件同一层。
+export const KEEPALIVE_STATE = join(CONFIG_DIR, 'allkit-provider-keepalive.json')
+
+// 各家插件的续期提前量：请求落在这个窗口内时，插件才会真正调 auth.refresh。
+// workbuddy 的 access 有 28 天、且「剩不到 10 天」就在请求前续，所以给它一个较长
+// 的常规间隔即可；其余按 10 分钟的安全窗算（qoder 是 5/10 分钟）。
+const PROVIDER_LEAD_MS = {
+  workbuddy: 5 * 60_000,
+  'workbuddy-ai': 5 * 60_000,
+  'minimax-code': 10 * 60_000,
+  'trae-cn': 10 * 60_000,
+  'trae-global': 10 * 60_000,
+  'qoder-cn': 5 * 60_000,
+}
+function leadMsFor(provider) {
+  return PROVIDER_LEAD_MS[provider] ?? 10 * 60_000
+}
+
+// 每家的「最省 token」模型：保活只发 1 个 token，能用免费/最小模型就用它。
+// 未列出的 provider 会在运行时从 /v1/models 里挑一个同前缀的模型（见 pickModel）。
+const PREFERRED_MODEL = {
+  workbuddy: 'workbuddy/hy4flash-free',
+  'trae-cn': 'trae-cn/glm-5.3-flash',
+  'qoder-cn': 'qoder-cn/qfmodel',
+}
+
+const num = (v) => {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : 0
+}
+
+// 各个官方客户端实际用的 User-Agent（从各家 opencode-*-auth 插件源码里摘的原文）。
+// 保活请求必须戴对应客户端的 UA，否则上游会把它当异常流量（Trae 甚至会对陌生 UA 回 9074）。
+// 说明：请求经 magpie 网关转发时，真正打给 provider 的 UA 由 provider 插件自己设置；
+// 这里在「发给网关的这一跳」也带同样的 UA，保证整条链路的指纹一致。
+export const DEFAULT_USER_AGENTS = {
+  workbuddy: 'WorkBuddy/5.9.3',
+  'workbuddy-ai': 'WorkBuddy/5.9.3',
+  'codebuddy': 'WorkBuddy/5.9.3',
+  'minimax-code': 'MiniMaxCode',
+  'trae-cn': 'VSCode 1.107.1 (TRAE SOLO CN)',
+  'trae-global': 'VSCode 1.107.1 (TRAE SOLO GLOBAL)',
+  'qoder-cn': 'Qoder',
+}
+
+// 取某 provider 的 UA：设置里可覆盖，否则用内置对应客户端 UA，最后兜底一个通用值。
+export function uaFor(provider, settings) {
+  const s = normSettings(settings)
+  return s.userAgents?.[provider] || DEFAULT_USER_AGENTS[provider] || 'Mozilla/5.0'
+}
+
+// 默认设置：关闭时不动任何账号；jitter 让每台服务器上的多个账号错峰，避免同一秒打同一家。
+export const DEFAULT_SETTINGS = {
+  enabled: false,
+  jitterSec: 600, // ±10 分钟随机抖动
+  safetyMs: 60_000, // 在 lead 之前再多留 60 秒，宁可早一点也不卡点
+  retryMs: 5 * 60_000, // 到点了但还没续上，隔 5 分钟再试
+  unknownIntervalMs: 6 * 3600_000, // 拿不到到期时间的账号，按 6 小时一次兜底
+  maxPerCycle: 3, // 一次 tick 最多发几条，避免瞬时打爆
+  gatewayBase: '', // 空则按 resolveGatewayBase() 推断
+  modelOverrides: {},
+  userAgents: {},
+}
+
+function normSettings(s) {
+  return { ...DEFAULT_SETTINGS, ...(s ?? {}) }
+}
+
+// 一个账号「最早会失效」的时间：access 与 refresh 取较小且非零的那个。
+// 拿不到任何一个就返回 null（交给 unknownInterval 兜底）。
+export function earliestExpiryAt(account) {
+  const cands = [num(account?.expires), num(account?.refreshExpiresAt)].filter((v) => v > 0)
+  return cands.length ? Math.min(...cands) : null
+}
+
+// 用账号键 + 时间种子算一个稳定的抖动值（毫秒，正负 jitterSec）。
+// 同一账号在同一天/同一轮里温度一致，不会每次 tick 乱跳；不同账号天然错峰。
+export function jitterMs(key, seed, jitterSec) {
+  const span = Math.max(0, Math.round(num(jitterSec)))
+  if (!span) return 0
+  const h = createHash('sha256').update(`${key}\u0000${Math.floor(seed)}`).digest()
+  const n = h.readUInt32BE(0) % (span * 2 + 1)
+  return (n - span) * 1000
+}
+
+// 算一个账号「下一次该发保活请求」的时刻（毫秒）。
+// 未知到期时间：now + unknownInterval + 抖动。
+// 已知：earliest - lead - safety + 抖动；若已过点则 now + retry（避免紧循环）。
+export function nextDueAt(account, settings, now, seed) {
+  const s = normSettings(settings)
+  const t = Number(now) || Date.now()
+  const at = earliestExpiryAt(account)
+  const jit = jitterMs(account?.key ?? '', seed ?? t, s.jitterSec)
+  if (at == null) return t + num(s.unknownIntervalMs) + jit
+  const lead = leadMsFor(account?.provider)
+  const target = at - lead - num(s.safetyMs) + jit
+  if (target <= t) return t + num(s.retryMs)
+  return target
+}
+
+// 一个账号现在是否该保活：状态里存的 nextDueAt 到了，或首次没有记录时按计算值判断。
+export function isDue(account, state, settings, now) {
+  const t = Number(now) || Date.now()
+  const st = state?.byAccount?.[account?.key]
+  const due = st?.nextDueAt != null ? num(st.nextDueAt) : nextDueAt(account, settings, t, t)
+  return due <= t
+}
+
+// 从一批账号里挑出这一轮该发的：按到期紧急度排序，最多 maxPerCycle 个。
+export function planDue(accounts, state, settings, now) {
+  const s = normSettings(settings)
+  const t = Number(now) || Date.now()
+  const dueList = []
+  for (const a of accounts ?? []) {
+    if (!a?.key) continue
+    const st = state?.byAccount?.[a.key]
+    const due = st?.nextDueAt != null ? num(st.nextDueAt) : nextDueAt(a, s, t, t)
+    if (due <= t) dueList.push({ account: a, dueAt: due })
+  }
+  dueList.sort((x, y) => x.dueAt - y.dueAt)
+  return dueList.slice(0, Math.max(0, num(s.maxPerCycle)))
+}
+
+// 网关地址：优先 settings，其次环境变量，最后从 MAGPIE_ADDR 取端口，兜底 3425。
+export function resolveGatewayBase(settings, env = process.env) {
+  const s = normSettings(settings)
+  if (s.gatewayBase) return String(s.gatewayBase).replace(/\/+$/, '')
+  if (env.ALLKIT_GATEWAY_BASE) return String(env.ALLKIT_GATEWAY_BASE).replace(/\/+$/, '')
+  const addr = String(env.MAGPIE_ADDR || '')
+  const m = addr.match(/:(\d+)\s*$/)
+  const port = m ? m[1] : '3425'
+  return `http://127.0.0.1:${port}`
+}
+
+// 选一个用来保活的最小模型：设置覆盖 > 内置首选 > 运行时从 /v1/models 里挑同前缀第一个。
+export async function pickModel(provider, settings, base, fetchImpl) {
+  const s = normSettings(settings)
+  const override = s.modelOverrides?.[provider]
+  if (override) return override
+  if (PREFERRED_MODEL[provider]) return PREFERRED_MODEL[provider]
+  try {
+    const resp = await fetchImpl(`${base}/v1/models`, { method: 'GET' })
+    if (!resp?.ok) return ''
+    const body = await resp.json()
+    const list = (body?.data ?? body?.models ?? []).map((m) => (typeof m === 'string' ? m : m?.id)).filter(Boolean)
+    return list.find((id) => String(id).startsWith(`${provider}/`)) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+// 发一次最小请求。只发 1 个 token，模型取该 provider 最省的那个。
+// 返回结构统一给上层记账：ok / status / signIn（X-Magpie-Sign-In 头）/ outcome / error。
+export async function probeOnce({ base, model, fetchImpl, timeoutMs = 20_000, ua } = {}) {
+  if (!model) return { ok: false, status: 0, signIn: '', outcome: 'skipped', error: 'no model' }
+  const doFetch = fetchImpl ?? globalThis.fetch
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null
+  try {
+    const resp = await doFetch(`${base}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        // 戴上该 provider 官方客户端的 UA，保证与真实流量同指纹。
+        'User-Agent': ua || 'Mozilla/5.0',
+      },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ping' }], max_tokens: 1 }),
+      signal: ctrl?.signal,
+    })
+    const signIn = String(resp?.headers?.get?.('x-magpie-sign-in') ?? '')
+    let preview = ''
+    try {
+      const text = await resp.text()
+      preview = String(text).slice(0, 200)
+    } catch {}
+    const ok = Boolean(resp?.ok)
+    // 有 X-Magpie-Sign-In 就照实记；workbuddy 不发这个头，只能记 ok。
+    const outcome = ok ? (signIn || 'ok') : 'failed'
+    return { ok, status: Number(resp?.status) || 0, signIn, outcome, preview }
+  } catch (e) {
+    return { ok: false, status: 0, signIn: '', outcome: 'failed', error: String(e?.message ?? e) }
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+export function readKeepaliveState(file = KEEPALIVE_STATE) {
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8'))
+    return { settings: normSettings(data?.settings), byAccount: data?.byAccount ?? {}, events: Array.isArray(data?.events) ? data.events : [] }
+  } catch {
+    return { settings: normSettings({}), byAccount: {}, events: [] }
+  }
+}
+
+export function writeKeepaliveState(state, file = KEEPALIVE_STATE) {
+  const out = {
+    settings: normSettings(state?.settings),
+    byAccount: state?.byAccount ?? {},
+    events: Array.isArray(state?.events) ? state.events.slice(-50) : [],
+    updatedAt: Date.now(),
+  }
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    atomicJson(file, out)
+  } catch {
+    // 写状态失败不应该让保活循环崩掉；错误由上层日志体现。
+  }
+  return out
+}
+
+// 单步保活：按计划发请求，更新每个账号的 lastAttemptAt / outcome / renewals / nextDueAt。
+// 所有外部依赖都可注入（fetchImpl / modelFor / now），便于单测。
+export async function runOnce({ accounts, settings, state, now, fetchImpl, modelFor, base, file } = {}) {
+  const t = Number(now) || Date.now()
+  const st = state ?? readKeepaliveState(file)
+  const s = normSettings({ ...st.settings, ...(settings ?? {}) })
+  if (!s.enabled) return { ran: false, disabled: true, attempted: [] }
+  const gbase = base ?? resolveGatewayBase(s)
+  const doFetch = fetchImpl ?? globalThis.fetch
+
+  const plan = planDue(accounts, st, s, t)
+  const attempted = []
+  let renewed = 0
+  for (const { account } of plan) {
+    const model = modelFor ? modelFor(account.provider) : await pickModel(account.provider, s, gbase, doFetch)
+    const r = await probeOnce({ base: gbase, model, fetchImpl: doFetch, ua: uaFor(account.provider, s) })
+    const prev = st.byAccount[account.key] ?? {}
+    const isRenewed = r.outcome === 'renewed'
+    if (isRenewed) renewed += 1
+    st.byAccount[account.key] = {
+      provider: account.provider,
+      accountId: account.accountId ?? '',
+      lastAttemptAt: t,
+      lastOutcome: r.outcome,
+      lastSignIn: r.signIn || '',
+      lastError: r.error ?? '',
+      attempts: num(prev.attempts) + 1,
+      renewals: num(prev.renewals) + (isRenewed ? 1 : 0),
+      // 下一轮按「当前真实时间」重算，保证新令牌的到期被重新纳入。
+      nextDueAt: nextDueAt(account, s, Date.now(), Date.now()),
+    }
+    attempted.push({ key: account.key, provider: account.provider, outcome: r.outcome, model })
+  }
+  st.settings = s
+  if (attempted.length) st.events.push({ at: t, attempted })
+  writeKeepaliveState(st, file)
+  return { ran: plan.length > 0, attempted, renewed }
+}
+
+// 给页面快照用：每个 provider 的保活汇总（不含令牌）。
+export function keepaliveSummary(state = readKeepaliveState()) {
+  const s = state.settings ?? normSettings({})
+  const byProvider = {}
+  for (const v of Object.values(state.byAccount ?? {})) {
+    const p = v.provider ?? 'unknown'
+    const cur = byProvider[p] ?? { attempts: 0, renewals: 0, lastAt: 0, lastOutcome: '' }
+    cur.attempts += num(v.attempts)
+    cur.renewals += num(v.renewals)
+    if (num(v.lastAttemptAt) > cur.lastAt) {
+      cur.lastAt = num(v.lastAttemptAt)
+      cur.lastOutcome = v.lastOutcome ?? ''
+    }
+    byProvider[p] = cur
+  }
+  return { enabled: Boolean(s.enabled), byProvider }
+}
