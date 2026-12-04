@@ -2,6 +2,10 @@
 // 陆续到期的积分包。数据全部来自插件写的 page/data.js —— 页面在沙盒里没有网络，
 // 也读不到账号。
 const V = globalThis.ALLKIT || null
+// 页面在沙盒里拿到的只有插件写下的 page/data.js 快照，快照要等插件重载才重写。
+// 但开关的值是存在 magpie.options 里的实时选项，刷新页面时它已经变了、快照还没变。
+// 所以开关一律优先读 boot() 取到的实时 options，快照只做兜底。
+let LIVE = null
 const el = (tag, cls, text) => {
   const n = document.createElement(tag)
   if (cls) n.className = cls
@@ -452,7 +456,10 @@ function paintAccounts() {
 }
 
 function paintControl() {
-  const ck = V?.checkin ?? { enabled: false, at: '09:05' }
+  const ck = {
+    enabled: LIVE ? LIVE.autoCheckin === true : V?.checkin?.enabled === true,
+    at: LIVE?.checkinAt || V?.checkin?.at || '09:05',
+  }
   const toggle = document.getElementById('ck-toggle')
   const time = document.getElementById('ck-time')
   const sub = document.getElementById('ck-sub')
@@ -504,7 +511,11 @@ function paintControl() {
 }
 
 function paintTravel() {
-  const tv = V?.travel ?? { enabled: false, everyMin: 30, accounts: [] }
+  const tv = {
+    enabled: LIVE ? LIVE.autoTravel === true : V?.travel?.enabled === true,
+    everyMin: LIVE?.travelEveryMin || V?.travel?.everyMin || 30,
+    accounts: V?.travel?.accounts,
+  }
   const toggle = document.getElementById('tv-toggle')
   const every = document.getElementById('tv-every')
   const sub = document.getElementById('tv-sub')
@@ -633,6 +644,7 @@ async function boot() {
   try {
     await magpie.ready
     const opts = (await magpie.options.get()) || {}
+    LIVE = opts
     if (opts.tab && TABS.some((t) => t.id === opts.tab)) tab = opts.tab
     if (opts.density && DENSITY.some((d) => d.id === opts.density)) density = opts.density
   } catch {
