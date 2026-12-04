@@ -108,7 +108,11 @@ export function buildMinimax() {
       key,
       uid,
       accountId,
-      expires: num(auth?.expires),
+      // MiniMax 的 auth.expires 是短命访问令牌（mmoat_）的到期，几小时一换，靠 refresh token 自动续期，
+      // 不代表登录有效期；故不计入登录天数（expires 置 0），改由 autoRenew 展示，tokenExpires 仅留作诊断。
+      expires: 0,
+      autoRenew: Boolean(auth?.refresh),
+      tokenExpires: num(auth?.expires),
       plan: qq.plan || '',
       limit: round2(limit),
       used: round2(usedAbs),
@@ -130,13 +134,15 @@ export function buildMinimax() {
     todayUsed: round2(accounts.reduce((s, a) => s + a.todayUsed, 0)),
     maxStreak: accounts.reduce((m, a) => Math.max(m, a.checkin?.streak || 0), 0),
   }
-  // 可用：登录未过期（无到期时间也算可用）；最近到期：最早过期的账号及其剩余
+  // 可用：有 refresh token 即视为自动续期可用；其余按访问令牌是否过期判定。
+  // 最近到期：跳过会自动续期的账号，避免把几小时的访问令牌当成登录到期。
   const now = Date.now()
-  stats.usable = accounts.filter((a) => !a.expires || a.expires > now).length
+  stats.usable = accounts.filter((a) => a.autoRenew || !a.tokenExpires || a.tokenExpires > now).length
   let nearest = null
   for (const a of accounts) {
-    if (a.expires > now && (!nearest || a.expires < nearest.at)) {
-      nearest = { at: a.expires, accountId: a.accountId || a.uid, remaining: a.remaining }
+    if (a.autoRenew) continue
+    if (a.tokenExpires > now && (!nearest || a.tokenExpires < nearest.at)) {
+      nearest = { at: a.tokenExpires, accountId: a.accountId || a.uid, remaining: a.remaining }
     }
   }
   stats.nearestExpiry = nearest

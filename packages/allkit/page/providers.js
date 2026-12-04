@@ -143,6 +143,10 @@
       const dl = loginDays(ne.at)
       nv.append(el('strong', null, `${pp(d.getMonth() + 1)}/${pp(d.getDate())} ${pp(d.getHours())}:${pp(d.getMinutes())}`))
       nv.append(el('span', 'ov-sub', `${dl > 0 ? dl + ' 天后' : '已过期'} · …${String(ne.accountId || '').slice(-6)} 剩 ${fmtNum(ne.remaining)} 分`))
+    } else if (p.accounts.some((a) => a.autoRenew)) {
+      // 全部账号自动续期时，访问令牌几小时一换，报「最近到期」会误导成今天到期，改报自动续期。
+      nv.append(el('strong', null, '自动续期'))
+      nv.append(el('span', 'ov-sub', '登录态有效，令牌到期由刷新令牌续期'))
     } else {
       nv.append(el('strong', null, '暂无'))
     }
@@ -165,12 +169,17 @@
     bar.append(fill)
     usage.append(bar)
     d.append(usage)
-    const dl = loginDays(a.expires)
-    const leftCls = dl == null ? '' : dl <= 0 ? 'bad' : dl <= 3 ? 'warn' : ''
-    const leftText = dl == null ? '登录未知' : dl <= 0 ? '登录已过期' : `登录剩余 ${dl} 天`
+    // 自动续期的账号（如 MiniMax）不报令牌剩余天数：短命访问令牌由刷新令牌续期，报天数是误导。
+    const autoRenew = Boolean(a.autoRenew)
+    const tokenDead = Number(a.tokenExpires) > 0 && Number(a.tokenExpires) <= Date.now()
+    const dl = autoRenew ? null : loginDays(a.expires)
+    const leftCls = autoRenew ? '' : dl == null ? '' : dl <= 0 ? 'bad' : dl <= 3 ? 'warn' : ''
+    const leftText = autoRenew
+      ? '登录态：有效（自动续期）'
+      : dl == null ? (tokenDead ? '登录已过期' : '登录未知') : dl <= 0 ? '登录已过期' : `登录剩余 ${dl} 天`
     const meta = el('div', 'mm-meta')
     meta.append(el('span', `mm-exp ${leftCls}`.trim(), leftText))
-    meta.append(el('span', 'mm-exp', `到期 ${fmtDate(a.expires)}`))
+    if (!autoRenew) meta.append(el('span', 'mm-exp', `到期 ${fmtDate(a.expires)}`))
     d.append(meta)
     const line = el('div', 'mm-today')
     line.append(el('span', null, `今日所得 +${fmtNum(a.todayEarned)}`))
@@ -210,8 +219,10 @@
     who.append(el('span', 'avatar sm', initial(a)))
     const names = el('div', 'c-names')
     names.append(el('strong', null, a.accountId || a.uid || a.key))
-    const dl = loginDays(a.expires)
-    names.append(el('span', 'sub', [a.plan, dl != null ? `登录态 ${dl} 天` : '登录态未知'].filter(Boolean).join(' · ')))
+    const autoRenew = Boolean(a.autoRenew)
+    const dl = autoRenew ? null : loginDays(a.expires)
+    const loginLabel = autoRenew ? '登录态 有效（自动续期）' : dl != null ? `登录态 ${dl} 天` : '登录态未知'
+    names.append(el('span', 'sub', [a.plan, loginLabel].filter(Boolean).join(' · ')))
     who.append(names)
     const bal = el('div', 'c-bal')
     const balTop = el('div', 'c-bal-top')
@@ -223,7 +234,7 @@
     meter.append(fill)
     bal.append(balTop, meter)
     const dots = el('div', 'c-dots')
-    dots.append(dot(dl === null || dl > 0 ? 'ok' : 'warn', '登录'))
+    dots.append(dot(autoRenew || dl === null || dl > 0 ? 'ok' : 'warn', '登录'))
     const st = statusOf(a)
     dots.append(dot(a.checkin && a.checkin.isToday && a.checkin.outcome === 'claimed' ? 'ok' : '', st[0]))
     const chev = el('span', 'c-chevron')
@@ -233,7 +244,7 @@
     const inner = el('div', 'c-detail-in')
     const grid = el('div', 'c-detail-grid')
     const left = el('div', 'c-col')
-    left.append(secKV('登录态', [`到期 ${fmtDate(a.expires)}`, dl != null ? `剩 ${dl} 天` : '']))
+    left.append(secKV('登录态', autoRenew ? ['有效（自动续期）'] : [`到期 ${fmtDate(a.expires)}`, dl != null ? `剩 ${dl} 天` : '']))
     left.append(secKV('用量', [`已用 ${fmtNum(a.used)} / ${fmtNum(a.limit)}`, `${a.usedPct ?? 0}%`]))
     const right = el('div', 'c-col')
     right.append(secKV('每日签到', [st[0], a.checkin ? `连签 ${a.checkin.streak || 0} 天` : '']))
