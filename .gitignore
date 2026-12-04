@@ -1,5 +1,5 @@
 node_modules/
 **/node_modules/
-packages/allkit/page/data.js
+page/data.js
 *.log
 .DS_Store
