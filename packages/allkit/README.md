@@ -39,6 +39,15 @@ allkit_usage   --period 1d|7d|30d [--detail N]
 
 ## 安装
 
+从 Magpie 插件市场（Plugins 侧栏里的 **Allkit**）一键安装，或在命令行按 npm 包名装：
+
+```bash
+magpie plugin add magpie-allkit        # 已发布到 npm 后，市场里显示为 Allkit
+magpie plugin add npm:magpie-allkit    # 显式按 npm 包名装
+```
+
+本地开发时直接从仓库目录装：
+
 ```bash
 magpie plugin add ./packages/allkit
 ```
