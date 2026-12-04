@@ -18,6 +18,7 @@ import { consumePendingAction, runAutoTasks } from './lib/actions.mjs'
 import { consumePendingImport as consumeMinimaxImport, consumePendingExport as consumeMinimaxExport } from './lib/minimax-transfer.mjs'
 import { consumePendingProviderCheckin } from './lib/provider-checkin.mjs'
 import { consumePendingProviderImport, consumePendingProviderExport } from './lib/provider-transfer.mjs'
+import { keepaliveTick } from './lib/provider-keepalive.mjs'
 
 const log = (...a) => console.log('[allkit]', ...a)
 
@@ -70,6 +71,21 @@ const TICK_GAP_MS = 5 * 60_000
 let lastTickAt = 0
 let ticking = false
 
+// 保活一步：读账号 → 到点/手动 → 发 1-token 请求续期。失败只记日志不抛。
+async function keepaliveStep(options) {
+  try {
+    const r = await keepaliveTick({ options })
+    if (r?.skipped) return r
+    if (r?.attempted?.length) {
+      log(`keepalive: ${r.attempted.map((x) => `${x.provider}/${x.outcome}`).join(' ')}${r.renewed ? ` renewed=${r.renewed}` : ''}`)
+    }
+    return r
+  } catch (e) {
+    log('keepalive failed:', e?.message ?? e)
+    return { skipped: 'error' }
+  }
+}
+
 function tickLater(options, why) {
   if (ticking) return
   const now = Date.now()
@@ -79,6 +95,7 @@ function tickLater(options, why) {
   Promise.resolve()
     .then(() => checkinTick(options, why))
     .then(() => travelTick(options, why))
+    .then(() => keepaliveStep(options))
     .catch(() => {})
     .finally(() => {
       ticking = false
@@ -149,6 +166,8 @@ export const WorkBuddyKit = async (input, options) => {
       const pe = consumePendingProviderExport(opts)
       if (pe?.pending) log(`provider export(${pe.provider}):`, pe.ok ? `${pe.count} 个 → ${pe.file}` : pe.error)
     } catch (e) { log('provider export failed:', e?.message ?? e) }
+    // 保活：加载时先看一眼（含用户从页面点的「立即保活」），之后在 chat 请求时顺带按 5 分钟节流。
+    await keepaliveStep(opts)
     await refreshPage(opts)
   }
   if (process.env.ALLKIT_LOAD_SYNC === '1') await backgroundInit()
@@ -165,4 +184,4 @@ export const WorkBuddyKit = async (input, options) => {
 }
 
 // 给测试和 CLI 用；不是插件函数，magpie 不会调用它。
-export const _internal = { refreshPage, checkinTick, travelTick, transferTick, adoptTick, consumePendingAction, runAutoTasks }
+export const _internal = { refreshPage, checkinTick, travelTick, transferTick, adoptTick, keepaliveStep, consumePendingAction, runAutoTasks }

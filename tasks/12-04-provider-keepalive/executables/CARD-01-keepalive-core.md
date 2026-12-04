@@ -72,6 +72,7 @@ packages/allkit/
 
 ## §5 执行记录
 **执行时间** 2026-12-04 · **执行方** 当前 DSH 会话模型 · **结论** 触发链路通、核心模块完成、UA 已带、定向只能 provider 级。
+**git commit** `04a07b8` · "feat(allkit): 保活核心模块 CARD-01（UA/到期/抖动/排程/probe/runOnce）" · 已推 gitee+origin（`ecb4f7d..04a07b8`）。
 ### 5.1 实际改动
 | 文件 | 动作 | 说明 |
 | --- | --- | --- |

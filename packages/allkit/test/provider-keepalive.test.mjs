@@ -2,7 +2,7 @@
 // 作者：sunnychen
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -21,8 +21,9 @@ import {
   uaFor,
   DEFAULT_USER_AGENTS,
   DEFAULT_SETTINGS,
+  listKeepaliveAccounts,
+  keepaliveTick,
 } from '../lib/provider-keepalive.mjs'
-
 const MIN = 60_000
 const HOUR = 3_600_000
 
@@ -220,4 +221,59 @@ test('probeOnce 把 provider 的 UA 带进请求头', async () => {
   await probeOnce({ base: 'http://x', model: 'qoder-cn/qfmodel', fetchImpl: fetchStub, ua: uaFor('qoder-cn', {}) })
   assert.equal(seen.headers['User-Agent'], 'Qoder')
   assert.equal(seen.headers['Content-Type'], 'application/json')
+})
+
+test('listKeepaliveAccounts 只挑受支持 provider，兼容 {accounts} 包装', () => {
+  const { dir } = tmpFile()
+  const authFile = join(dir, 'plugin-auth.json')
+  writeFileSync(authFile, JSON.stringify({ accounts: {
+    workbuddy: { auth: { accountId: 'wb1', expires: 1000 } },
+    'trae-cn#a': { auth: { uid: 't1', expires: 2000 } },
+    unknownp: { auth: { accountId: 'x' } },
+  } }))
+  try {
+    const list = listKeepaliveAccounts(authFile)
+    assert.equal(list.length, 2)
+    assert.deepEqual(list.map((a) => a.provider).sort(), ['trae-cn', 'workbuddy'])
+    const wb = list.find((a) => a.provider === 'workbuddy')
+    assert.equal(wb.accountId, 'wb1')
+    assert.equal(wb.expires, 1000)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('keepaliveTick 关闭时跳过', async () => {
+  const { dir, file } = tmpFile()
+  writeKeepaliveState({ settings: { enabled: false }, byAccount: {}, events: [] }, file)
+  try {
+    const r = await keepaliveTick({ now: Date.now(), accounts: [], file })
+    assert.equal(r.skipped, 'disabled')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('keepaliveTick 手动触发只发选中 provider，且同一 at 不重复', async () => {
+  const { dir, file } = tmpFile()
+  const now = 1_000_000_000_000
+  writeKeepaliveState({ settings: { enabled: true, jitterSec: 0, maxPerCycle: 5 }, byAccount: {}, events: [] }, file)
+  const accounts = [
+    { key: 'trae-cn#a', provider: 'trae-cn', expires: now + 30 * HOUR },
+    { key: 'qoder-cn#b', provider: 'qoder-cn', expires: now + 30 * HOUR },
+  ]
+  const calls = []
+  const fetchStub = async (url, opts) => {
+    calls.push(JSON.parse(opts.body).model)
+    return { ok: true, status: 200, headers: { get: () => 'renewed' }, text: async () => '{}' }
+  }
+  try {
+    const r1 = await keepaliveTick({ now, fetchImpl: fetchStub, file, accounts, options: { pendingProviderKeepalive: { at: 111, provider: 'trae-cn' } } })
+    assert.equal(r1.attempted.length, 1)
+    assert.equal(r1.attempted[0].provider, 'trae-cn')
+    const r2 = await keepaliveTick({ now, fetchImpl: fetchStub, file, accounts, options: { pendingProviderKeepalive: { at: 111, provider: 'trae-cn' } } })
+    assert.equal(r2.attempted.length, 0) // 同一 at 已消费，且 nextDueAt 已前移
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

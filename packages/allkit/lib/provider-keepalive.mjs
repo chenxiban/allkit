@@ -11,8 +11,8 @@
 import { readFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { CONFIG_DIR } from './pools.mjs'
-import { atomicJson } from './store.mjs'
+import { CONFIG_DIR, AUTH_FILE } from './pools.mjs'
+import { atomicJson, readAuth, accountsOf } from './store.mjs'
 
 // 状态文件名固定在 magpie 配置目录下，和 allkit 其它状态文件同一层。
 export const KEEPALIVE_STATE = join(CONFIG_DIR, 'allkit-provider-keepalive.json')
@@ -67,7 +67,7 @@ export function uaFor(provider, settings) {
 
 // 默认设置：关闭时不动任何账号；jitter 让每台服务器上的多个账号错峰，避免同一秒打同一家。
 export const DEFAULT_SETTINGS = {
-  enabled: false,
+  enabled: true, // 用户明确要「自动保活」，默认开启；页面开关可关
   jitterSec: 600, // ±10 分钟随机抖动
   safetyMs: 60_000, // 在 lead 之前再多留 60 秒，宁可早一点也不卡点
   retryMs: 5 * 60_000, // 到点了但还没续上，隔 5 分钟再试
@@ -204,9 +204,9 @@ export async function probeOnce({ base, model, fetchImpl, timeoutMs = 20_000, ua
 export function readKeepaliveState(file = KEEPALIVE_STATE) {
   try {
     const data = JSON.parse(readFileSync(file, 'utf8'))
-    return { settings: normSettings(data?.settings), byAccount: data?.byAccount ?? {}, events: Array.isArray(data?.events) ? data.events : [] }
+    return { settings: normSettings(data?.settings), byAccount: data?.byAccount ?? {}, events: Array.isArray(data?.events) ? data.events : [], lastPendingAt: num(data?.lastPendingAt) }
   } catch {
-    return { settings: normSettings({}), byAccount: {}, events: [] }
+    return { settings: normSettings({}), byAccount: {}, events: [], lastPendingAt: 0 }
   }
 }
 
@@ -215,6 +215,7 @@ export function writeKeepaliveState(state, file = KEEPALIVE_STATE) {
     settings: normSettings(state?.settings),
     byAccount: state?.byAccount ?? {},
     events: Array.isArray(state?.events) ? state.events.slice(-50) : [],
+    lastPendingAt: num(state?.lastPendingAt),
     updatedAt: Date.now(),
   }
   try {
@@ -263,6 +264,49 @@ export async function runOnce({ accounts, settings, state, now, fetchImpl, model
   if (attempted.length) st.events.push({ at: t, attempted })
   writeKeepaliveState(st, file)
   return { ran: plan.length > 0, attempted, renewed }
+}
+
+// 从 plugin-auth.json 读出可保活的账号（provider 级；账号键保留 store 键）。
+// 只取有 access/refresh 的 provider，避免把不相关 provider 卷进来。
+const KEEPALIVE_PROVIDERS = ['workbuddy', 'workbuddy-ai', 'codebuddy', 'codebuddy-cn', 'minimax-code', 'trae-cn', 'trae-global', 'qoder-cn']
+export function listKeepaliveAccounts(file = AUTH_FILE) {
+  const { store } = readAuth(file)
+  const out = []
+  for (const p of KEEPALIVE_PROVIDERS) {
+    for (const { key, auth } of accountsOf(store, p)) {
+      out.push({
+        key,
+        provider: p,
+        accountId: String(auth?.accountId ?? auth?.uid ?? ''),
+        expires: num(auth?.expires),
+        refreshExpiresAt: num(auth?.refreshExpiresAt),
+      })
+    }
+  }
+  return out
+}
+
+// 定时/手动一步：读状态 → 处理手动触发（options.pendingProviderKeepalive）→ runOnce。
+// options.pendingProviderKeepalive = { at, all?, provider?, account? }；用 at 去重，避免重复执行。
+export async function keepaliveTick({ now, fetchImpl, options, file, accounts } = {}) {
+  const t = Number(now) || Date.now()
+  const st = readKeepaliveState(file)
+  const s = normSettings(st.settings)
+  if (!s.enabled) return { skipped: 'disabled' }
+
+  let accs = accounts ?? listKeepaliveAccounts(AUTH_FILE)
+  const pend = options?.pendingProviderKeepalive
+  const pAt = num(pend?.at)
+  if (pAt && pAt !== num(st.lastPendingAt)) {
+    const sel = accs.filter(
+      (a) => pend.all || (pend.provider && a.provider === pend.provider) || (pend.account && a.key === pend.account),
+    )
+    // 手动触发：把这些账号的 nextDueAt 调到过去，让这一轮必定执行。
+    for (const a of sel) st.byAccount[a.key] = { ...(st.byAccount[a.key] ?? {}), nextDueAt: t - 1 }
+    st.lastPendingAt = pAt
+    accs = sel
+  }
+  return runOnce({ accounts: accs, settings: s, state: st, now: t, fetchImpl, file })
 }
 
 // 给页面快照用：每个 provider 的保活汇总（不含令牌）。
