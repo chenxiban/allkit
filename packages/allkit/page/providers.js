@@ -33,7 +33,7 @@
   }
   const OUT = { claimed: ['已签到', 'ok'], done: ['今天已签过', 'ok'], ineligible: ['无资格', 'warn'], inactive: ['未开启', 'warn'], failed: ['失败', 'bad'] }
   // 保活结果的中文标签（后端给的是 renewed/kept/...，页面只做展示映射）。
-  const KA_OUT = { renewed: '已续期', kept: '无需续期', failed: '失败', expired: '已过期', skipped: '跳过' }
+  const KA_OUT = { ok: '成功（已保活）', renewed: '已续期', kept: '无需续期', failed: '失败', expired: '已过期', skipped: '跳过' }
   const kaOutcome = (o) => KA_OUT[o] || o || '—'
   const statusOf = (a) => {
     if (!a.checkin) return ['无记录', 'idle']
@@ -380,7 +380,7 @@
   }
 
   // 保活条：开关 + 上次/下次 + 预警 + 立即保活。数据全部来自后端 keepaliveSummary，前端不算。
-  function buildKeepaliveBar(p) {
+  function buildKeepaliveBar(p, mountHost) {
     let bar = document.getElementById('mmkeepalive')
     if (bar) bar.remove()
     const k = p.keepalive || {}
@@ -411,8 +411,18 @@
     }
     const go = el('button', 'btn primary', '立即保活')
     go.type = 'button'
+    // 不用 window.confirm：沙盒/自动化环境里会阻塞或被自动取消，改成两步点击确认（3 秒内再点一次才发）。
+    let armed = false
+    let armTimer = null
     go.onclick = async () => {
-      if (!window.confirm(`立即对 ${p.label} 发一次最小保活请求（不会消耗额度）？`)) return
+      if (!armed) {
+        armed = true
+        go.textContent = '确认保活？'
+        armTimer = setTimeout(() => { armed = false; go.textContent = '立即保活' }, 3000)
+        return
+      }
+      if (armTimer) clearTimeout(armTimer)
+      armed = false
       go.disabled = true
       go.textContent = '已提交…'
       try {
@@ -423,7 +433,7 @@
     }
     acts.append(tog, go)
     bar.append(acts)
-    const host = document.getElementById('accounts')
+    const host = mountHost || document.getElementById('accounts')
     if (host && host.parentNode) host.parentNode.insertBefore(bar, host)
     return bar
   }
@@ -504,9 +514,9 @@
         ov.append(el('div', 'mm-today-line', `今日所得 +${fmtNum(V?.totals?.todayEarned ?? 0)} 分 · 今日消耗 ${fmtNum(V?.totals?.todayUsed ?? 0)} 分`))
         const kb = (V?.keepalive?.byProvider || {})['workbuddy'] || {}
         const kOn = V?.keepalive?.enabled !== false
-        const kLast = kb.lastAt ? `上次 ${fmtDate(kb.lastAt)} · ${kaOutcome(kb.lastOutcome)}` : '尚未保活'
-        const kNext = kb.nextAt ? ` · 下次 ${fmtDate(kb.nextAt)}` : ''
-        ov.append(el('div', 'mm-ka-line', `保活：${kOn ? '已开启' : '已关闭'} · ${kLast}${kNext}`))
+        // WorkBuddy 也用和其他 provider 一样的保活条（默认开启、可关、可立即保活），
+        // 避免它只有一行文字、看着像没开保活。
+        buildKeepaliveBar({ id: 'workbuddy', label: 'WorkBuddy', keepalive: { ...kb, enabled: kOn } }, document.getElementById('accounts'))
       }
       if (typeof paintAccounts === 'function') {
         const host = document.getElementById('accounts')

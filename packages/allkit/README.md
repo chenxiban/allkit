@@ -11,6 +11,7 @@ Magpie 的**聚合签到**插件：一个页面看 WorkBuddy、MiniMax Code、Tr
 - **登录态**：WorkBuddy / Trae / Qoder 显示令牌剩余天数；MiniMax Code 的访问令牌几小时一换、由刷新令牌自动续期，故显示「登录态：有效（自动续期）」，不报剩余天数。
 - **每日签到补位**：WorkBuddy、MiniMax Code、Trae CN 由 Magpie 原生签到；MiniMax、Trae CN、Qoder CN 都支持「立即签到」手动补签。Trae 走官方 `checkin_credits` status/claim 接口，Qoder 走每日 `campaigns` 领取；Qoder 缺设备身份或当前没有活动时会如实回显原因（如「今日暂无每日积分活动，装上 Qoder CN 客户端 / CLI 后可能才会出现」），不伪造成功。
 - **账号导入/导出**：WorkBuddy 走 wb-switch；MiniMax Code、Trae CN、Qoder CN 各用本 provider 的 JSON（含令牌，可恢复登录，导出文件落 `$XDG_CONFIG_HOME/magpie/allkit-exports`）。导入先 dry-run 预览「将写多少」，确认无误再点「确认写入」落库，落库前 `plugin-auth.json` 自动备份；Trae/Qoder 只动本 provider 的账号，不碰 WorkBuddy/MiniMax。
+- **自动保活 / 预警**：按各账号到期时间自动排期（带 ±抖动、错峰，避免所有账号同一时刻打同一出口 IP），在进入续期窗口前用该账号经 Magpie 网关发一个 1-token 的 `chat/completions`（带该 provider 客户端 UA，不耗额度）触发上游刷新。每个 provider 有「保活」条：开关、上次保活时间与结果、下次计划时间、到期未续上的红字预警，以及「立即保活」手动按钮；默认开启，可在页面关闭。状态落 `allkit-provider-keepalive.json`（不含令牌）。
 - **卡片 / 紧凑**：紧凑行可点开看明细。
 
 ## 数据来源（只读，不含令牌）
@@ -23,6 +24,7 @@ Magpie 的**聚合签到**插件：一个页面看 WorkBuddy、MiniMax Code、Tr
 | 今日消耗 | `credits-daily.json` 的 `days[今天]` |
 | 手动签到结果 | `allkit-minimax-checkin.json`（本插件自己发起后记录） |
 | 手动签到结果（Trae / Qoder） | `allkit-provider-checkin.json`（本插件自己发起后记录，同名账号按当天覆盖展示） |
+| 保活状态 | `allkit-provider-keepalive.json`（本插件按 tick 自检后写，不含令牌） |
 
 页面在 Magpie 沙盒 iframe 里只读快照 `page/data.js`，不联网、不含令牌。
 
@@ -45,7 +47,7 @@ magpie plugin add ./packages/allkit
 
 ```
 index.mjs          插件入口：工具 + 加载时刷新快照（含写盘节流，避免本地插件热重载死循环）
-lib/               账号池、签到、用量、MiniMax 与通用 provider 适配（minimax*.mjs / extra-providers.mjs / provider-checkin.mjs：Trae、Qoder 手动签到）、页面快照
+lib/               账号池、签到、用量、MiniMax 与通用 provider 适配（minimax*.mjs / extra-providers.mjs / provider-checkin.mjs：Trae、Qoder 手动签到 / provider-keepalive.mjs：自动保活）、页面快照
 page/              index.html / app.js / providers.js（provider tab）/ style.css / mm.css / icon.svg
 tools/             命令行：导入、巡检、重生成快照
 ```
