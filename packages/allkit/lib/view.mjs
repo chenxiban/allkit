@@ -16,6 +16,7 @@ import { loadAccounts as engineLoadAccounts, readMagpieConfigDir } from './engin
 import { fetchTasks as engineFetchTasks } from './engine/tasks.mjs'
 import { buildMinimax } from './minimax.mjs'
 import { buildExtra } from './extra-providers.mjs'
+import { keepaliveSummary } from './provider-keepalive.mjs'
 
 // 用 fileURLToPath 而不是 URL.pathname：后者在 Windows 上给的是 "/C:/a/b"，
 // 带前导斜杠、空格还被转义成 %20，拿去做 mkdir/writeFile 会变成 "C:\C:\a\b" 而
@@ -453,8 +454,12 @@ export async function viewOf({ authFile = AUTH_FILE, stateFile = STATE_FILE, now
           const x = buildExtra(id)
           if (x) out[id] = x
         }
+        // 保活汇总（不做令牌内容）：每个 provider 挂一份，页面只读不算。
+        const ks = keepaliveSummary()
+        for (const id of Object.keys(out)) out[id] = { ...out[id], keepalive: { enabled: ks.enabled, ...(ks.byProvider[id] || {}) } }
         return out
       })(),
+      keepalive: keepaliveSummary(),
     }
   })
 }

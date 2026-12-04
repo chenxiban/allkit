@@ -254,6 +254,18 @@ test('keepaliveTick 关闭时跳过', async () => {
   }
 })
 
+test('keepaliveTick 收到 pendingKeepaliveToggle 关闭后落盘并跳过', async () => {
+  const { dir, file } = tmpFile()
+  writeKeepaliveState({ settings: { enabled: true }, byAccount: {}, events: [] }, file)
+  try {
+    const r = await keepaliveTick({ now: Date.now(), accounts: [], file, options: { pendingKeepaliveToggle: { at: 5, enabled: false } } })
+    assert.equal(r.skipped, 'disabled')
+    assert.equal(readKeepaliveState(file).settings.enabled, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('keepaliveTick 手动触发只发选中 provider，且同一 at 不重复', async () => {
   const { dir, file } = tmpFile()
   const now = 1_000_000_000_000

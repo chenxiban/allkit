@@ -32,6 +32,9 @@
     return Math.ceil((n - Date.now()) / 864e5)
   }
   const OUT = { claimed: ['已签到', 'ok'], done: ['今天已签过', 'ok'], ineligible: ['无资格', 'warn'], inactive: ['未开启', 'warn'], failed: ['失败', 'bad'] }
+  // 保活结果的中文标签（后端给的是 renewed/kept/...，页面只做展示映射）。
+  const KA_OUT = { renewed: '已续期', kept: '无需续期', failed: '失败', expired: '已过期', skipped: '跳过' }
+  const kaOutcome = (o) => KA_OUT[o] || o || '—'
   const statusOf = (a) => {
     if (!a.checkin) return ['无记录', 'idle']
     const o = OUT[a.checkin.outcome] || [a.checkin.outcome || '未知', 'idle']
@@ -376,6 +379,55 @@
     return tf
   }
 
+  // 保活条：开关 + 上次/下次 + 预警 + 立即保活。数据全部来自后端 keepaliveSummary，前端不算。
+  function buildKeepaliveBar(p) {
+    let bar = document.getElementById('mmkeepalive')
+    if (bar) bar.remove()
+    const k = p.keepalive || {}
+    const en = k.enabled !== false
+    bar = el('div', 'mm-kabar')
+    bar.id = 'mmkeepalive'
+    const info = el('div', 'mm-ka-info')
+    info.append(el('span', `c-dot ${en ? 'ok' : 'warn'}`))
+    info.append(el('span', 'mm-ka-label', en ? '保活已开启' : '保活已关闭'))
+    const lastTxt = k.lastAt ? `上次 ${fmtDate(k.lastAt)} · ${kaOutcome(k.lastOutcome)}` : '尚未保活'
+    const nextTxt = k.nextAt ? `下次 ${fmtDate(k.nextAt)}` : '下次待排期'
+    info.append(el('span', 'mm-ka-meta', `${lastTxt} · ${nextTxt}`))
+    if (en && (k.lastOutcome === 'failed' || k.lastOutcome === 'expired')) {
+      info.append(el('span', 'mm-ka-warn', '上次未续上，建议立即保活'))
+    }
+    bar.append(info)
+    const acts = el('div', 'mm-ka-actions')
+    const tog = el('button', 'btn', en ? '关闭保活' : '开启保活')
+    tog.type = 'button'
+    tog.onclick = async () => {
+      tog.disabled = true
+      tog.textContent = '提交…'
+      try {
+        const opts = (await magpie.options.get()) || {}
+        await magpie.options.set({ ...opts, pendingKeepaliveToggle: { at: Date.now(), enabled: !en } })
+        setTimeout(() => location.reload(), 4000)
+      } catch { tog.disabled = false; tog.textContent = en ? '关闭保活' : '开启保活' }
+    }
+    const go = el('button', 'btn primary', '立即保活')
+    go.type = 'button'
+    go.onclick = async () => {
+      if (!window.confirm(`立即对 ${p.label} 发一次最小保活请求（不会消耗额度）？`)) return
+      go.disabled = true
+      go.textContent = '已提交…'
+      try {
+        const opts = (await magpie.options.get()) || {}
+        await magpie.options.set({ ...opts, pendingProviderKeepalive: { at: Date.now(), provider: p.id } })
+        setTimeout(() => location.reload(), 9000)
+      } catch { go.disabled = false; go.textContent = '立即保活' }
+    }
+    acts.append(tog, go)
+    bar.append(acts)
+    const host = document.getElementById('accounts')
+    if (host && host.parentNode) host.parentNode.insertBefore(bar, host)
+    return bar
+  }
+
   function renderProvider(p) {
     metricOverview(p)
     const accountsHost = document.getElementById('accounts')
@@ -409,6 +461,8 @@
     }
     if (accountsHost && accountsHost.parentNode) accountsHost.parentNode.insertBefore(bar, accountsHost)
 
+    buildKeepaliveBar(p)
+
     ensureMdensity()
     syncMdensity()
     if (accountsHost) {
@@ -436,6 +490,8 @@
   function renderWorkbuddy() {
     const bar = document.getElementById('mmcheckin')
     if (bar) bar.remove()
+    const kab = document.getElementById('mmkeepalive')
+    if (kab) kab.remove()
     const tf = document.getElementById('mmtransfer')
     if (tf) tf.style.display = 'none'
     const md = document.getElementById('mmdensity')
@@ -446,6 +502,11 @@
       if (ov) {
         ov.append(buildTotalBar({ totalLimit: V?.totals?.size || 0, totalRemaining: V?.totals?.balance || 0 }, wbMode, (m) => { wbMode = m; renderWorkbuddy() }))
         ov.append(el('div', 'mm-today-line', `今日所得 +${fmtNum(V?.totals?.todayEarned ?? 0)} 分 · 今日消耗 ${fmtNum(V?.totals?.todayUsed ?? 0)} 分`))
+        const kb = (V?.keepalive?.byProvider || {})['workbuddy'] || {}
+        const kOn = V?.keepalive?.enabled !== false
+        const kLast = kb.lastAt ? `上次 ${fmtDate(kb.lastAt)} · ${kaOutcome(kb.lastOutcome)}` : '尚未保活'
+        const kNext = kb.nextAt ? ` · 下次 ${fmtDate(kb.nextAt)}` : ''
+        ov.append(el('div', 'mm-ka-line', `保活：${kOn ? '已开启' : '已关闭'} · ${kLast}${kNext}`))
       }
       if (typeof paintAccounts === 'function') {
         const host = document.getElementById('accounts')

@@ -204,7 +204,7 @@ export async function probeOnce({ base, model, fetchImpl, timeoutMs = 20_000, ua
 export function readKeepaliveState(file = KEEPALIVE_STATE) {
   try {
     const data = JSON.parse(readFileSync(file, 'utf8'))
-    return { settings: normSettings(data?.settings), byAccount: data?.byAccount ?? {}, events: Array.isArray(data?.events) ? data.events : [], lastPendingAt: num(data?.lastPendingAt) }
+    return { settings: normSettings(data?.settings), byAccount: data?.byAccount ?? {}, events: Array.isArray(data?.events) ? data.events : [], lastPendingAt: num(data?.lastPendingAt), lastToggleAt: num(data?.lastToggleAt) }
   } catch {
     return { settings: normSettings({}), byAccount: {}, events: [], lastPendingAt: 0 }
   }
@@ -216,6 +216,7 @@ export function writeKeepaliveState(state, file = KEEPALIVE_STATE) {
     byAccount: state?.byAccount ?? {},
     events: Array.isArray(state?.events) ? state.events.slice(-50) : [],
     lastPendingAt: num(state?.lastPendingAt),
+    lastToggleAt: num(state?.lastToggleAt),
     updatedAt: Date.now(),
   }
   try {
@@ -292,6 +293,15 @@ export async function keepaliveTick({ now, fetchImpl, options, file, accounts } 
   const t = Number(now) || Date.now()
   const st = readKeepaliveState(file)
   const s = normSettings(st.settings)
+  // 开关：页面写 options.pendingKeepaliveToggle={at,enabled}，用 at 去重。
+  const pTog = options?.pendingKeepaliveToggle
+  const tAt = num(pTog?.at)
+  if (tAt && tAt !== num(st.lastToggleAt)) {
+    s.enabled = Boolean(pTog.enabled)
+    st.settings = s
+    st.lastToggleAt = tAt
+    writeKeepaliveState(st, file)
+  }
   if (!s.enabled) return { skipped: 'disabled' }
 
   let accs = accounts ?? listKeepaliveAccounts(AUTH_FILE)
@@ -315,13 +325,15 @@ export function keepaliveSummary(state = readKeepaliveState()) {
   const byProvider = {}
   for (const v of Object.values(state.byAccount ?? {})) {
     const p = v.provider ?? 'unknown'
-    const cur = byProvider[p] ?? { attempts: 0, renewals: 0, lastAt: 0, lastOutcome: '' }
+    const cur = byProvider[p] ?? { attempts: 0, renewals: 0, lastAt: 0, lastOutcome: '', nextAt: 0 }
     cur.attempts += num(v.attempts)
     cur.renewals += num(v.renewals)
     if (num(v.lastAttemptAt) > cur.lastAt) {
       cur.lastAt = num(v.lastAttemptAt)
       cur.lastOutcome = v.lastOutcome ?? ''
     }
+    const nd = num(v.nextDueAt)
+    if (nd && (!cur.nextAt || nd < cur.nextAt)) cur.nextAt = nd
     byProvider[p] = cur
   }
   return { enabled: Boolean(s.enabled), byProvider }
