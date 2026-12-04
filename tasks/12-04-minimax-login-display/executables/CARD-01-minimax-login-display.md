@@ -96,6 +96,7 @@ packages/allkit/
 | packages/allkit/README.md | 补登录态说明一句 | +1 |
 
 ### 5.2 实测值
+- **git commit**：`9571b4b` feat(allkit): MiniMax 登录态改显「有效（自动续期）」（已推 gitee + origin，`a721d97..9571b4b master->master`）。
 - `node --check lib/minimax.mjs` / `node --check page/providers.js`：均无输出，语法 OK。
 - `node --test`（packages/allkit）：`tests 96 / pass 91 / fail 5`；5 个失败为既有（adopt×2、config-path、importer-rename、view），与改前同名，无新增。
 - 后端 buildMinimax（容器内实跑）：`n=11 allAuto=true allExpiresZero=true allTokenPos=true usable=11 nearest=null`。
