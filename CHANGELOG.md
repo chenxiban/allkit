@@ -1,5 +1,18 @@
 # 更新记录
 
+> 以下 v0.5.x 及更早为上游 wbkit 的历史记录；Allkit 自 0.1.1 起独立编号。
+
+## v0.1.1
+
+**Allkit 首个公开版：WorkBuddy / MiniMax Code / Trae CN / Qoder CN 聚合看板**
+
+- 一个页面按 provider 切 tab，看各账号余额、积分包明细、今日所得/消耗、登录态与到期
+- 每日签到补位：MiniMax Code / Trae CN / Qoder CN 支持「立即签到」，Trae 走官方 `checkin_credits` status/claim，Qoder 走每日 `campaigns` 领取
+- 账号导入/导出：MiniMax / Trae / Qoder 各用本 provider 的 JSON（含令牌，可恢复登录），导入先 dry-run 预览，确认写入前 `plugin-auth.json` 自动备份
+- 自动保活/预警：按账号到期时间排期、带 ±抖动错峰，进入续期窗口前用该账号经网关发一个 1-token 请求触发上游刷新；每个 provider 有保活条（开关 / 上次结果 / 下次计划 / 到期预警 / 立即保活）
+- 登录态：MiniMax 访问令牌短命、由刷新令牌自动续期，显示「有效（自动续期）」不报剩余天数
+- 页面只读快照、不含令牌；零 npm 依赖，MIT
+
 ## v0.5.11
 
 **修：国际版账号积分余额恒显示 100 / 100**
