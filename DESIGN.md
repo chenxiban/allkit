@@ -1,6 +1,6 @@
 ---
 name: allkit
-description: WorkBuddy 的 magpie 补位插件——多账号、签到、猫猫旅行、成长任务与用量，一页看完。
+description: 给登录态续期并盯着到期——保活排期、到期预警、今日体检、用量趋势、批量签到与保活，一页看完。
 colors:
   buddy-teal: "#00c0a0"
   buddy-teal-strong: "#0a8f78"

@@ -1,0 +1,145 @@
+// insights 模块的单测：趋势、体检、预警、摘要。
+//
+// 全部用例都用假数据，不碰网络、不碰真实账号文件。
+//
+// 作者：sunnychen
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const dir = mkdtempSync(join(tmpdir(), 'allkit-insights-'))
+process.env.MAGPIE_CONFIG_DIR = dir
+const { usageTrend, buildHealth, buildAlerts, buildDigest, dayKey } = await import('../lib/insights.mjs')
+
+const NOW = Date.parse('2026-12-04T04:00:00Z') // 北京时间 12-04 中午
+const DAY = 86400e3
+
+test('dayKey 用北京时间，UTC 跨日不算换天', () => {
+  // UTC 2026-12-03T17:00 → 北京时间 2026-12-04 01:00
+  assert.equal(dayKey(Date.parse('2026-12-03T17:00:00Z')), '2026-12-04')
+  assert.equal(dayKey(Date.parse('2026-12-03T15:59:00Z')), '2026-12-03')
+})
+
+test('usageTrend 汇总各 provider 的每日消耗，缺日期不补零', () => {
+  const file = join(dir, 'credits-daily.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      'minimax-code|a|窗口': { days: { '2026-12-02': 10, '2026-12-03': 20 } },
+      'trae-cn|b|窗口': { days: { '2026-12-03': 5 } },
+    }),
+  )
+  const t = usageTrend({ creditsFile: file, now: NOW, days: 30, balance: 100 })
+  assert.deepEqual(t.days, [
+    { date: '2026-12-02', used: 10 },
+    { date: '2026-12-03', used: 25 },
+  ])
+  // 近 7 天有记录的两天，均值 = (10+25)/2 = 17.5
+  assert.equal(t.burnPerDay7, 17.5)
+  // 100 / 17.5 = 5.7 → 还能用 5 天
+  assert.equal(t.daysLeft, 5)
+})
+
+test('usageTrend 没有消耗数据时不给耗尽预测', () => {
+  const file = join(dir, 'empty-credits.json')
+  writeFileSync(file, '{}')
+  const t = usageTrend({ creditsFile: file, now: NOW, days: 30, balance: 100 })
+  assert.deepEqual(t.days, [])
+  assert.equal(t.burnPerDay7, 0)
+  assert.equal(t.daysLeft, null)
+})
+
+test('usageTrend 余额为 0 时不报还剩多少天', () => {
+  const file = join(dir, 'credits2.json')
+  writeFileSync(file, JSON.stringify({ 'p|a|w': { days: { '2026-12-03': 10 } } }))
+  const t = usageTrend({ creditsFile: file, now: NOW, days: 30, balance: 0 })
+  assert.equal(t.daysLeft, null)
+})
+
+test('buildHealth 认登录异常、签到失败、保活失败三种', () => {
+  const accounts = [
+    { key: 'k1', label: '账号一', health: 'error', healthNote: '令牌失效' },
+    { key: 'k2', label: '账号二', health: 'ok', checkin: { outcome: 'captcha' } },
+    { key: 'k3', label: '账号三', health: 'ok' },
+    { key: 'k4', label: '账号四', health: 'ok' },
+  ]
+  const keepalive = [
+    { key: 'k3', lastOutcome: 'failed', lastAttemptAt: NOW - 3600e3 },
+    { key: 'k4', lastOutcome: 'ok', lastAttemptAt: NOW - 3600e3 },
+  ]
+  const h = buildHealth({ accounts, keepalive, now: NOW })
+  assert.equal(h.abnormal, 3)
+  const byKey = Object.fromEntries(h.items.map((i) => [i.key, i.reason]))
+  assert.match(byKey.k1, /令牌失效/)
+  assert.match(byKey.k2, /验证码/)
+  assert.match(byKey.k3, /保活/)
+})
+
+test('buildHealth 不把早于 24 小时的保活失败算成当前异常', () => {
+  const accounts = [{ key: 'k1', label: '账号一', health: 'ok' }]
+  const keepalive = [{ key: 'k1', lastOutcome: 'failed', lastAttemptAt: NOW - 3 * DAY }]
+  const h = buildHealth({ accounts, keepalive, now: NOW })
+  assert.equal(h.abnormal, 0)
+})
+
+test('buildHealth 正常账号不算异常', () => {
+  const accounts = [{ key: 'k1', label: '账号一', health: 'ok', checkin: { outcome: 'ok' } }]
+  const h = buildHealth({ accounts, keepalive: [], now: NOW })
+  assert.equal(h.abnormal, 0)
+  assert.deepEqual(h.items, [])
+})
+
+test('buildAlerts 按阈值挑出快到期的登录态与积分包', () => {
+  const accounts = [
+    { key: 'k1', label: '账号一', expiresAt: NOW + 3 * DAY, packages: [] },
+    { key: 'k2', label: '账号二', expiresAt: NOW + 30 * DAY, packages: [] },
+    {
+      key: 'k3',
+      label: '账号三',
+      expiresAt: NOW + 30 * DAY,
+      packages: [{ name: '月度包', runsOutAt: NOW + 2 * DAY }],
+    },
+  ]
+  const alerts = buildAlerts({ accounts, warnDays: 7, now: NOW })
+  assert.equal(alerts.length, 2)
+  const kinds = alerts.map((a) => a.kind).sort()
+  assert.deepEqual(kinds, ['credits', 'login'])
+  const login = alerts.find((a) => a.kind === 'login')
+  assert.equal(login.key, 'k1')
+  assert.equal(login.daysLeft, 3)
+  assert.match(login.text, /3 天后过期/)
+})
+
+test('buildAlerts 阈值越大覆盖越多', () => {
+  const accounts = [{ key: 'k1', label: '账号一', expiresAt: NOW + 20 * DAY, packages: [] }]
+  assert.equal(buildAlerts({ accounts, warnDays: 7, now: NOW }).length, 0)
+  assert.equal(buildAlerts({ accounts, warnDays: 30, now: NOW }).length, 1)
+})
+
+test('buildDigest 汇总签到数、消耗、异常与到期数', () => {
+  const d = buildDigest({
+    accounts: [{ key: 'k1' }, { key: 'k2' }],
+    health: { abnormal: 1 },
+    alerts: [{ key: 'k1' }],
+    signed: 1,
+    today: '2026-12-04',
+    earned: 20,
+    used: 35,
+  })
+  assert.equal(d.total, 2)
+  assert.equal(d.signed, 1)
+  assert.equal(d.used, 35)
+  assert.equal(d.earned, 20)
+  assert.equal(d.abnormal, 1)
+  assert.equal(d.expiring, 1)
+  assert.match(d.text, /今天签到 1\/2/)
+  assert.match(d.text, /1 个账号需要处理/)
+  assert.match(d.text, /1 项快到期/)
+})
+
+test('buildDigest 没有账号时给出可读结论', () => {
+  const d = buildDigest({ accounts: [], health: { abnormal: 0 }, alerts: [], signed: 0 })
+  assert.match(d.text, /还没有账号/)
+})

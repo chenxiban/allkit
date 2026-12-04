@@ -46,9 +46,36 @@ const TABS = [
 ]
 let tab = 'all'
 
+// 排序方式：默认保持插件给出的顺序，其余三种由用户自己挑。
+// 置顶和隐藏零余额是长期偏好，存在 options 里，宿主重载后仍在。
+const SORT_MODES = [
+  { id: 'default', label: '默认顺序' },
+  { id: 'balance', label: '余额从高到低' },
+  { id: 'expiry', label: '登录态快到期' },
+  { id: 'name', label: '按名称' },
+]
+let sortBy = 'default'
+let hideZero = false
+let pinned = []
+// 到期预警天数：多少天内的到期算「要处理」。7 是默认值，插件那边的 alerts 也按这个算。
+let warnDays = 7
+
 function accounts() {
   const rows = V?.accounts ?? []
-  return tab === 'all' ? rows : rows.filter((a) => a.region === tab)
+  const base = tab === 'all' ? rows : rows.filter((a) => a.region === tab)
+  const pinSet = new Set(pinned)
+  // 置顶的账号不参与「隐藏零余额」：用户既然手动盯它，就不该被筛掉
+  const kept = hideZero ? base.filter((a) => (Number(a.balance) || 0) > 0 || pinSet.has(a.key)) : base
+  if (sortBy === 'default') {
+    // 置顶在默认顺序下也要生效，其余保持插件原序
+    return [...kept].sort((x, y) => (pinSet.has(x.key) ? 0 : 1) - (pinSet.has(y.key) ? 0 : 1))
+  }
+  const cmp = {
+    balance: (x, y) => (Number(y.balance) || 0) - (Number(x.balance) || 0),
+    expiry: (x, y) => (Number(x.expiresAt) || Infinity) - (Number(y.expiresAt) || Infinity),
+    name: (x, y) => String(x.label || '').localeCompare(String(y.label || ''), 'zh-CN'),
+  }[sortBy]
+  return [...kept].sort((x, y) => (pinSet.has(x.key) ? 0 : 1) - (pinSet.has(y.key) ? 0 : 1) || cmp(x, y))
 }
 
 // 状态记录按账号键对齐：宿主新建的账号只有令牌，uid 与 accountId 都是空，
@@ -244,6 +271,12 @@ function accountCard(a) {
     }
     acts.append(btn)
   }
+  // 置顶是视图偏好，不是动作：点一下把它钉到列表最前面
+  const isPinned = pinned.includes(a.key || a.uid)
+  const pin = el('button', `btn ghost pin-btn${isPinned ? ' on' : ''}`, isPinned ? '取消置顶' : '置顶')
+  pin.type = 'button'
+  pin.onclick = () => togglePin(a)
+  acts.append(pin)
   card.append(head, hero, el('div', 'sect-label', '积分包 · 前 5'), packList, tokenLine, acts)
   return card
 }
@@ -274,6 +307,8 @@ function compactRow(a, initialOpen = false) {
   names.append(el('strong', null, a.label))
   const sub = el('span', 'sub', [a.regionLabel, days(a.expiresAt) != null ? `登录态 ${days(a.expiresAt)} 天` : a.domain].filter(Boolean).join(' · '))
   names.append(sub)
+  // 置顶的账号在紧凑行里给个标记，省得翻到列表顶部才知道它被钉住了
+  if (pinned.includes(a.key || a.uid)) names.append(el('span', 'c-pin', '置顶'))
   who.append(names)
 
   // 折叠态：余额 + 剩余/总量进度条（展开后不再重复显示）
@@ -431,6 +466,102 @@ function compactRow(a, initialOpen = false) {
   apply()
 
   return [row, detail]
+}
+
+// 置顶：把账号钉在列表最前面。偏好存在 options 里，宿主重载后仍在。
+function togglePin(a) {
+  const key = a.key || a.uid
+  if (!key) return
+  const next = pinned.includes(key) ? pinned.filter((k) => k !== key) : [...pinned, key]
+  magpie.options.get()
+    .then((o) => magpie.options.set({ ...(o || {}), pinned: next }))
+    .then(() => location.reload())
+    .catch(() => {})
+}
+
+// 视图工具：排序方式、隐藏零余额、到期预警天数、取消置顶。
+// 这些都是长期偏好，不是动作，所以不写 pending，宿主下次加载就生效。
+function paintViewTools() {
+  const host = document.getElementById('viewtools')
+  if (!host) return
+  host.replaceChildren()
+
+  const sort = document.createElement('select')
+  sort.className = 'vt-select'
+  sort.id = 'vt-sort'
+  sort.setAttribute('aria-label', '账号排序方式')
+  for (const m of SORT_MODES) {
+    const o = document.createElement('option')
+    o.value = m.id
+    o.textContent = m.label
+    sort.append(o)
+  }
+  sort.value = sortBy
+  sort.onchange = () => {
+    magpie.options.get()
+      .then((o) => magpie.options.set({ ...(o || {}), sortBy: sort.value }))
+      .then(() => location.reload())
+      .catch(() => {})
+  }
+  host.append(sort)
+
+  const hideLabel = el('label', 'vt-label')
+  const hide = document.createElement('input')
+  hide.type = 'checkbox'
+  hide.id = 'vt-hide-zero'
+  hide.checked = hideZero
+  hide.onchange = () => {
+    magpie.options.get()
+      .then((o) => magpie.options.set({ ...(o || {}), hideZero: hide.checked }))
+      .then(() => location.reload())
+      .catch(() => {})
+  }
+  hideLabel.append(hide, el('span', null, '隐藏零余额'))
+  host.append(hideLabel)
+
+  const warnLabel = el('label', 'vt-label')
+  warnLabel.append(el('span', null, '到期预警'))
+  const warn = document.createElement('input')
+  warn.type = 'number'
+  warn.className = 'vt-num'
+  warn.id = 'vt-warn-days'
+  warn.min = '1'
+  warn.max = '30'
+  warn.step = '1'
+  warn.value = String(warnDays)
+  warn.onchange = () => {
+    const v = Math.max(1, Math.min(30, Number(warn.value) || 7))
+    warn.value = String(v)
+    magpie.options.get()
+      .then((o) => magpie.options.set({ ...(o || {}), expiryWarnDays: v }))
+      .then(() => location.reload())
+      .catch(() => {})
+  }
+  warnLabel.append(warn, el('span', null, '天'))
+  host.append(warnLabel)
+
+  if (pinned.length) {
+    const group = el('div', 'vt-pins')
+    group.append(el('span', 'vt-label', '置顶'))
+    for (const key of pinned) {
+      const chip = el('span', 'vt-chip')
+      const name = (V?.accounts ?? []).find((a) => a.key === key)?.label || key
+      chip.append(el('span', null, name))
+      const x = el('button', 'vt-unpin', '×')
+      x.type = 'button'
+      x.title = '取消置顶'
+      x.setAttribute('aria-label', `取消置顶 ${name}`)
+      x.onclick = () => {
+        magpie.options.get()
+          .then((o) => magpie.options.set({ ...(o || {}), pinned: pinned.filter((k) => k !== key) }))
+          .then(() => location.reload())
+          .catch(() => {})
+      }
+      chip.append(x)
+      group.append(chip)
+    }
+    host.append(group)
+  }
 }
 
 function paintAccounts() {
@@ -647,12 +778,18 @@ async function boot() {
     LIVE = opts
     if (opts.tab && TABS.some((t) => t.id === opts.tab)) tab = opts.tab
     if (opts.density && DENSITY.some((d) => d.id === opts.density)) density = opts.density
+    if (opts.sortBy && SORT_MODES.some((m) => m.id === opts.sortBy)) sortBy = opts.sortBy
+    hideZero = opts.hideZero === true
+    pinned = Array.isArray(opts.pinned) ? opts.pinned.filter((k) => typeof k === 'string') : []
+    const wd = Number(opts.expiryWarnDays)
+    if (Number.isFinite(wd) && wd >= 1 && wd <= 30) warnDays = Math.round(wd)
   } catch {
     /* 沙盒外直接渲染 */
   }
   paintTabs()
   paintDensity()
   paintOverview()
+  paintViewTools()
   paintAccounts()
   // 没有账号时，签到与旅行没有意义，只留导入入口
   const hasAccounts = (V?.accounts?.length ?? 0) > 0
