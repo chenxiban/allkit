@@ -477,7 +477,8 @@ body {
 .pkgs { gap: 12px; }
 .pkg-bar { height: 6px; }
 .token-line { margin-top: 16px; }
-.card-actions { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+.card-actions { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+.card-action { font-size: 12px; padding: 5px 12px; border-radius: 8px; }
 
 .control { border-radius: 20px; padding: 18px 20px; margin-top: 16px; background: linear-gradient(180deg, color-mix(in srgb, var(--fg) 4.5%, transparent), color-mix(in srgb, var(--fg) 2%, transparent)); border: 1px solid color-mix(in srgb, var(--fg) 11%, transparent); }
 .ctl-title { font-size: 14px; letter-spacing: -0.1px; }
@@ -597,6 +598,22 @@ body {
 .spin[hidden] { display: none; }
 @keyframes wb-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+
+/* 顶部刷新条：颜色一律走 token，深浅主题自动跟着走 */
+.svc {
+  margin: 10px 0 4px; padding: 10px 14px;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface);
+  display: flex; gap: 12px; align-items: center; justify-content: space-between;
+}
+.svc-text { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--muted); }
+.svc-text b { color: var(--fg); font-weight: 600; }
+.svc-hint { margin-left: 8px; color: var(--muted); opacity: 0.8; }
+.svc-btn {
+  flex: none;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.svc-btn:disabled { opacity: 0.7; cursor: default; }
 
 /* 状态点的悬停提示：纯 CSS，替代原生 title（要等一秒、还是系统灰框） */
 .c-dot { position: relative; }

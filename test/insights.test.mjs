@@ -11,7 +11,7 @@ import { join } from 'node:path'
 
 const dir = mkdtempSync(join(tmpdir(), 'allkit-insights-'))
 process.env.MAGPIE_CONFIG_DIR = dir
-const { usageTrend, buildHealth, buildAlerts, buildDigest, dayKey } = await import('../lib/insights.mjs')
+const { usageTrend, buildHealth, buildAlerts, buildDigest, isSignedToday, dayKey, USAGE_PREFIXES } = await import('../lib/insights.mjs')
 
 const NOW = Date.parse('2026-12-04T04:00:00Z') // 北京时间 12-04 中午
 const DAY = 86400e3
@@ -56,6 +56,62 @@ test('usageTrend 余额为 0 时不报还剩多少天', () => {
   writeFileSync(file, JSON.stringify({ 'p|a|w': { days: { '2026-12-03': 10 } } }))
   const t = usageTrend({ creditsFile: file, now: NOW, days: 30, balance: 0 })
   assert.equal(t.daysLeft, null)
+})
+
+test('usageTrend 同一账号的多个窗口只算一次（Total credits 是合计）', () => {
+  const file = join(dir, 'multi-window.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      'workbuddy|acc1|Credits': { days: { '2026-12-03': 100 } },
+      'workbuddy|acc1|Extra credits': { days: { '2026-12-03': 20 } },
+      'workbuddy|acc1|Total credits': { days: { '2026-12-03': 120 } },
+    }),
+  )
+  const t = usageTrend({ creditsFile: file, now: NOW, days: 30, balance: 0 })
+  // 只有一笔消耗 120，不是 100+20+120=240
+  assert.deepEqual(t.days, [{ date: '2026-12-03', used: 120 }])
+})
+
+test('usageTrend 没有 Total credits 时退回 Credits 窗口', () => {
+  const file = join(dir, 'no-total.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      'workbuddy|acc1|Credits': { days: { '2026-12-03': 100 } },
+      'workbuddy|acc1|Extra credits': { days: { '2026-12-03': 20 } },
+    }),
+  )
+  const t = usageTrend({ creditsFile: file, now: NOW, days: 30, balance: 0 })
+  assert.deepEqual(t.days, [{ date: '2026-12-03', used: 100 }])
+})
+
+test('usageTrend 按 prefixes 只统计指定 provider', () => {
+  const file = join(dir, 'prefixes.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      'workbuddy|a|Credits': { days: { '2026-12-03': 100 } },
+      'trae-cn|b|Credits': { days: { '2026-12-03': 7 } },
+      'qoder-cn|c|Credits': { days: { '2026-12-03': 3 } },
+    }),
+  )
+  const t = usageTrend({ creditsFile: file, now: NOW, days: 30, balance: 0, prefixes: USAGE_PREFIXES['trae-cn'] })
+  assert.deepEqual(t.days, [{ date: '2026-12-03', used: 7 }])
+})
+
+test('usageTrend workbuddy 一族的前缀合成同一个维度', () => {
+  const file = join(dir, 'wb-family.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      'workbuddy|a|Credits': { days: { '2026-12-03': 100 } },
+      'workbuddy-ai|b|Credits': { days: { '2026-12-03': 40 } },
+      'trae-cn|c|Credits': { days: { '2026-12-03': 7 } },
+    }),
+  )
+  const t = usageTrend({ creditsFile: file, now: NOW, days: 30, balance: 0, prefixes: USAGE_PREFIXES.workbuddy })
+  assert.deepEqual(t.days, [{ date: '2026-12-03', used: 140 }])
 })
 
 test('buildHealth 认登录异常、签到失败、保活失败三种', () => {
@@ -142,4 +198,19 @@ test('buildDigest 汇总签到数、消耗、异常与到期数', () => {
 test('buildDigest 没有账号时给出可读结论', () => {
   const d = buildDigest({ accounts: [], health: { abnormal: 0 }, alerts: [], signed: 0 })
   assert.match(d.text, /还没有账号/)
+})
+
+test('isSignedToday 认三种签到记录形态', () => {
+  const today = '2026-12-04'
+  // 原生签到写 date
+  assert.equal(isSignedToday({ date: today, outcome: 'claimed' }, today), true)
+  assert.equal(isSignedToday({ date: '2026-12-03', outcome: 'claimed' }, today), false)
+  // provider 面板写 day
+  assert.equal(isSignedToday({ day: today, outcome: 'claimed' }, today), true)
+  // 手动签到只有 at
+  assert.equal(isSignedToday({ at: Date.parse('2026-12-04T02:00:00Z'), outcome: 'done' }, today), true)
+  assert.equal(isSignedToday({ at: Date.parse('2026-12-03T02:00:00Z'), outcome: 'done' }, today), false)
+  // 没有记录不算签过
+  assert.equal(isSignedToday(null, today), false)
+  assert.equal(isSignedToday({}, today), false)
 })

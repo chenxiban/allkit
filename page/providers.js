@@ -8,9 +8,11 @@
   const provIds = Object.keys(provs)
 
   let active = 'workbuddy'
-  let providerMode = 'used' // 总量条口径 已用/剩余（各 provider 共用）
-  let wbMode = 'used'
-  let mmDensity = 'card'
+  // 总量条口径：已用 / 剩余。所有 provider 共用一个模式，切换后全局一致。
+  let totalMode = 'used'
+  // 跨脚本共享状态（app.js 建、这里用）：provider tab 与账号密度三处共用一份。
+  const UI = (globalThis.ALLKIT_UI ??= { provider: 'workbuddy', density: 'card', listeners: [], onChange() {}, emit() {} })
+  active = UI.provider || 'workbuddy'
 
   const el = (t, c, x) => {
     const n = document.createElement(t)
@@ -83,6 +85,7 @@
       b.setAttribute('aria-selected', it.id === active ? 'true' : 'false')
       b.onclick = () => {
         active = it.id
+        UI.setProvider ? UI.setProvider(it.id) : (UI.provider = it.id)
         render()
       }
       bar.append(b)
@@ -155,7 +158,7 @@
     }
     nearBox.append(nv)
     ov.append(nearBox)
-    ov.append(buildTotalBar(s, providerMode, (m) => { providerMode = m; renderProvider(p) }))
+    ov.append(buildTotalBar(s, totalMode, (m) => { totalMode = m; renderProvider(p) }))
     ov.append(el('div', 'mm-today-line', `今日所得 +${fmtNum(s.todayEarned ?? 0)} 分 · 今日消耗 ${fmtNum(s.todayUsed ?? 0)} 分`))
   }
 
@@ -239,7 +242,7 @@
     const dots = el('div', 'c-dots')
     dots.append(dot(autoRenew || dl === null || dl > 0 ? 'ok' : 'warn', '登录'))
     const st = statusOf(a)
-    dots.append(dot(a.checkin && a.checkin.isToday && a.checkin.outcome === 'claimed' ? 'ok' : '', st[0]))
+    dots.append(dot(a.checkin && a.checkin.isToday && (a.checkin.outcome === 'claimed' || a.checkin.outcome === 'done') ? 'ok' : '', st[0]))
     const chev = el('span', 'c-chevron')
     chev.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
     row.append(who, bal, dots, chev)
@@ -277,29 +280,16 @@
     return [row, detail]
   }
 
-  function ensureMdensity() {
-    let seg = document.getElementById('mmdensity')
-    if (seg) return seg
-    const tools = document.querySelector('.list-head .list-tools')
-    if (!tools) return null
-    seg = el('div', 'seg')
-    seg.id = 'mmdensity'
-    for (const [id, label] of [['card', '卡片'], ['compact', '紧凑']]) {
-      const b = el('button', `seg-btn${id === mmDensity ? ' on' : ''}`, label)
-      b.type = 'button'
-      b.onclick = () => {
-        mmDensity = id
-        render()
-      }
-      seg.append(b)
+  // 密度只有一套：复用账号页的 #density 控件（卡片 / 紧凑），
+  // 两种视图都存 options.density，切 provider 不用换控件、也不会两套并存。
+  function syncDensity() {
+    const dens = document.getElementById('density')
+    if (!dens) return
+    dens.style.display = ''
+    for (const b of dens.querySelectorAll('.density-btn')) {
+      const want = b.textContent === (UI.density === 'compact' ? '紧凑' : '卡片')
+      b.className = `density-btn${want ? ' on' : ''}`
     }
-    tools.append(seg)
-    return seg
-  }
-  function syncMdensity() {
-    const seg = document.getElementById('mmdensity')
-    if (!seg) return
-    for (const b of seg.querySelectorAll('.seg-btn')) b.className = `seg-btn${b.textContent === (mmDensity === 'compact' ? '紧凑' : '卡片') ? ' on' : ''}`
   }
 
   function buildTransferBlock(accountsHost, p) {
@@ -456,11 +446,11 @@
         btn.textContent = '已提交…'
         try {
           const opts = (await magpie.options.get()) || {}
-          // MiniMax 走自己的 pending 键；其余通用 provider（Trae/Qoder）走 pendingCheckin + provider 标识，
-          // 由 index.mjs 里的 consumePendingProviderCheckin 消费。
+          // 每个 provider 用自己的 pending 键，避免互相触发：
+          // pendingCheckin 是 WorkBuddy 每日签到的键，pendingMinimaxCheckin 是 MiniMax 的。
           const next = p.id === 'minimax-code'
             ? { ...opts, pendingMinimaxCheckin: { at: Date.now() } }
-            : { ...opts, pendingCheckin: { at: Date.now(), provider: p.id } }
+            : { ...opts, pendingProviderCheckin: { at: Date.now(), provider: p.id } }
           await magpie.options.set(next)
           setTimeout(() => window.location.reload(), 9000)
         } catch { btn.disabled = false; btn.textContent = '立即签到' }
@@ -473,12 +463,11 @@
 
     buildKeepaliveBar(p)
 
-    ensureMdensity()
-    syncMdensity()
+    syncDensity()
     if (accountsHost) {
-      accountsHost.className = mmDensity === 'compact' ? 'rows' : 'cards'
+      accountsHost.className = UI.density === 'compact' ? 'rows' : 'cards'
       accountsHost.replaceChildren()
-      if (mmDensity === 'compact') {
+      if (UI.density === 'compact') {
         for (const a of p.accounts) { const [r, d] = compactRow(a); accountsHost.append(r); accountsHost.append(d) }
       } else {
         for (const a of p.accounts) accountsHost.append(mmCard(a))
@@ -504,13 +493,11 @@
     if (kab) kab.remove()
     const tf = document.getElementById('mmtransfer')
     if (tf) tf.style.display = 'none'
-    const md = document.getElementById('mmdensity')
-    if (md) md.style.display = 'none'
     try {
       if (typeof paintOverview === 'function') paintOverview()
       const ov = document.getElementById('overview')
       if (ov) {
-        ov.append(buildTotalBar({ totalLimit: V?.totals?.size || 0, totalRemaining: V?.totals?.balance || 0 }, wbMode, (m) => { wbMode = m; renderWorkbuddy() }))
+        ov.append(buildTotalBar({ totalLimit: V?.totals?.size || 0, totalRemaining: V?.totals?.balance || 0 }, totalMode, (m) => { totalMode = m; renderWorkbuddy() }))
         ov.append(el('div', 'mm-today-line', `今日所得 +${fmtNum(V?.totals?.todayEarned ?? 0)} 分 · 今日消耗 ${fmtNum(V?.totals?.todayUsed ?? 0)} 分`))
         const kb = (V?.keepalive?.byProvider || {})['workbuddy'] || {}
         const kOn = V?.keepalive?.enabled !== false
@@ -532,19 +519,25 @@
 
   function render() {
     const isWB = active === 'workbuddy'
+    // 摘要、趋势、批量三条是跨 provider 的公共信息，任何 tab 都要看得见；
+    // 账号列表、签到、旅行、导入导出是 WorkBuddy 独有的，切到别的 provider 就收起来。
+    const shared = new Set(['overview', 'allkit-servicebar', 'digest', 'trend', 'batch'])
     document.querySelectorAll('section').forEach((s) => {
-      if (s.id === 'overview') return
-      if (s.id === 'allkit-servicebar') return
-      if (s.id === 'mmtransfer') { s.style.display = !isWB && active === 'minimax-code' ? '' : 'none'; return }
+      if (s.id === 'mmtransfer') {
+        // provider 的导入导出（magpie JSON）跟 WorkBuddy 的 wb-switch 导入导出是两回事，
+        // 各自只在自己的 tab 出现，不并排。
+        s.style.display = !isWB && provs[active] ? '' : 'none'
+        return
+      }
+      if (shared.has(s.id)) return
       if (s.id === 'accounts' || s.querySelector('#accounts')) return
       s.style.display = isWB ? '' : 'none'
     })
     const seg = document.getElementById('seg')
     if (seg) seg.style.display = isWB ? '' : 'none'
+    // 密度只有一套，两个 tab 共用
     const dens = document.getElementById('density')
-    if (dens) dens.style.display = isWB ? '' : 'none'
-    const md = document.getElementById('mmdensity')
-    if (md) md.style.display = isWB ? 'none' : ''
+    if (dens) dens.style.display = ''
     document.body.classList.toggle('mm-active', !isWB)
     if (isWB) renderWorkbuddy()
     else if (provs[active]) renderProvider(provs[active])

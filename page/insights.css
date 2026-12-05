@@ -206,6 +206,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* 标题右侧有两组切换：provider 与天数。窄屏时换行，不挤在一起。 */
+.trend-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .trend-title {

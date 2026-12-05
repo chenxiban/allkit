@@ -37,7 +37,6 @@ const DENSITY = [
   { id: 'card', label: '卡片', icon: '▤' },
   { id: 'compact', label: '紧凑', icon: '☰' },
 ]
-let density = 'card'
 
 const TABS = [
   { id: 'all', label: '全部' },
@@ -59,6 +58,35 @@ let hideZero = false
 let pinned = []
 // 到期预警天数：多少天内的到期算「要处理」。7 是默认值，插件那边的 alerts 也按这个算。
 let warnDays = 7
+
+// 跨脚本共享状态：provider tab 与账号密度同时被 app.js / providers.js / insights.js 用到，
+// 三个文件都是各自独立的顶层脚本，彼此看不见对方的变量。挂到 globalThis 上共用一份，
+// 切 tab 或换密度时三边不会各说各话。
+const UI = (globalThis.ALLKIT_UI ??= {
+  provider: 'workbuddy',
+  density: 'card',
+  listeners: [],
+  onChange(fn) {
+    this.listeners.push(fn)
+  },
+  emit(kind) {
+    for (const fn of this.listeners) {
+      try {
+        fn(kind)
+      } catch (e) {}
+    }
+  },
+  setProvider(id) {
+    if (this.provider === id) return
+    this.provider = id
+    this.emit('provider')
+  },
+  setDensity(id) {
+    if (this.density === id) return
+    this.density = id
+    this.emit('density')
+  },
+})
 
 function accounts() {
   const rows = V?.accounts ?? []
@@ -257,13 +285,11 @@ function accountCard(a) {
   if (d != null) tokenLine.append(el('span', `pill ${d <= 7 ? 'warn' : ''}`, `${d} 天`))
 
   const acts = el('div', 'card-actions')
-  acts.style.cssText = 'display:flex;gap:8px;margin-top:10px;flex-wrap:wrap'
   for (const action of ['checkin', 'travel', 'growth']) {
     const st = actionStateFor(a, action)
-    const btn = el('button', 'btn ghost', st.label)
+    const btn = el('button', 'btn ghost card-action', st.label)
     btn.type = 'button'
     btn.disabled = st.done
-    btn.style.cssText = 'font-size:12px;padding:5px 12px;border-radius:8px'
     if (!st.done) btn.onclick = () => {
       btn.disabled = true
       btn.textContent = '已提交'
@@ -285,14 +311,14 @@ function paintDensity() {
   const host = document.getElementById('density')
   host.replaceChildren()
   for (const d of DENSITY) {
-    const b = el('button', `density-btn${d.id === density ? ' on' : ''}`, d.label)
+    const b = el('button', `density-btn${d.id === UI.density ? ' on' : ''}`, d.label)
     b.type = 'button'
     b.title = d.id === 'card' ? '卡片视图' : '紧凑视图：一行一个账号'
     b.onclick = () => {
-      density = d.id
+      UI.setDensity(d.id)
       paintDensity()
       paintAccounts()
-      magpie.options.get().then((o) => magpie.options.set({ ...o, density })).catch(() => {})
+      magpie.options.get().then((o) => magpie.options.set({ ...o, density: d.id })).catch(() => {})
     }
     host.append(b)
   }
@@ -569,7 +595,7 @@ function paintAccounts() {
   host.replaceChildren()
   const rows = accounts()
   document.getElementById('count').textContent = String(rows.length)
-  host.className = density === 'compact' ? 'rows' : 'cards'
+  host.className = UI.density === 'compact' ? 'rows' : 'cards'
   if (!rows.length) {
     const empty = el('div', 'empty')
     empty.append(el('strong', null, '还没有账号'), el('span', null, '用 allkit_pool 导入导出文件，或在供应商页登录 WorkBuddy。'))
@@ -577,7 +603,7 @@ function paintAccounts() {
     return
   }
   rows.forEach((a, i) => {
-    if (density === 'compact') {
+    if (UI.density === 'compact') {
       const [r, d] = compactRow(a, i === 0)
       host.append(r, d)
     } else {
@@ -777,7 +803,7 @@ async function boot() {
     const opts = (await magpie.options.get()) || {}
     LIVE = opts
     if (opts.tab && TABS.some((t) => t.id === opts.tab)) tab = opts.tab
-    if (opts.density && DENSITY.some((d) => d.id === opts.density)) density = opts.density
+    if (opts.density && DENSITY.some((d) => d.id === opts.density)) UI.density = opts.density
     if (opts.sortBy && SORT_MODES.some((m) => m.id === opts.sortBy)) sortBy = opts.sortBy
     hideZero = opts.hideZero === true
     pinned = Array.isArray(opts.pinned) ? opts.pinned.filter((k) => typeof k === 'string') : []
