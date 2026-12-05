@@ -114,6 +114,33 @@ test('usageTrend workbuddy 一族的前缀合成同一个维度', () => {
   assert.deepEqual(t.days, [{ date: '2026-12-03', used: 140 }])
 })
 
+// 回归：页面按 provider 分页签画趋势，WorkBuddy 页签曾拿到「所有 provider 合并」的消耗
+// 曲线，再配 WorkBuddy 自己的余额算「还能用几天」，把两家的账算成了一家。
+// 合并口径（usage）与单 provider 口径（usageByProvider）必须能分开取，且各自用自己的余额。
+test('usageTrend 合并口径与单 provider 口径分开算，各自配自己的余额', () => {
+  const file = join(dir, 'split.json')
+  writeFileSync(
+    file,
+    JSON.stringify({
+      'workbuddy|a|Credits': { days: { '2026-12-03': 100 } },
+      'trae-cn|b|Credits': { days: { '2026-12-03': 7 } },
+    }),
+  )
+  const all = usageTrend({ creditsFile: file, now: NOW, days: 30, balance: 1000 })
+  const wb = usageTrend({ creditsFile: file, now: NOW, days: 30, balance: 1000, prefixes: USAGE_PREFIXES.workbuddy })
+  const trae = usageTrend({ creditsFile: file, now: NOW, days: 30, balance: 100, prefixes: USAGE_PREFIXES['trae-cn'] })
+  // 合并口径：两家加在一起
+  assert.equal(all.burnPerDay7, 107)
+  assert.equal(all.daysLeft, 9) // 1000 / 107 = 9.3
+  // 单 provider 口径：只有自己那家，且用自己那份余额
+  assert.equal(wb.burnPerDay7, 100)
+  assert.equal(wb.daysLeft, 10)
+  assert.equal(trae.burnPerDay7, 7)
+  assert.equal(trae.daysLeft, 14) // 100 / 7
+  // 合并口径不能被当成单 provider 用：两者必须不相等，否则说明拆分没生效
+  assert.notEqual(all.burnPerDay7, wb.burnPerDay7)
+})
+
 test('buildHealth 认登录异常、签到失败、保活失败三种', () => {
   const accounts = [
     { key: 'k1', label: '账号一', health: 'error', healthNote: '令牌失效' },

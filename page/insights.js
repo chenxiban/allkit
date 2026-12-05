@@ -147,9 +147,13 @@
     if (!ids.includes(cur)) cur = ids[0]
     if (!trendProvider || !ids.includes(trendProvider)) trendProvider = cur
     const pid = trendProvider
+    // 每个页签只讲自己的消耗：V.usage 是所有 provider 合并的曲线，
+    // 拿它配某个 provider 的余额算「还能用几天」会把账算串。
+    // 优先用按 provider 拆好的那份，只有它没有才退回合并值。
+    const EMPTY = { days: [], burnPerDay7: 0, daysLeft: null }
     const usage = pid === 'workbuddy'
-      ? (V?.usage ?? { days: [], burnPerDay7: 0, daysLeft: null })
-      : (V?.usageByProvider?.[pid] ?? { days: [], burnPerDay7: 0, daysLeft: null })
+      ? (V?.usageByProvider?.workbuddy ?? V?.usage ?? EMPTY)
+      : (V?.usageByProvider?.[pid] ?? EMPTY)
 
     const head = el('div', 'trend-head')
     head.append(el('span', 'trend-title', '用量趋势'))
