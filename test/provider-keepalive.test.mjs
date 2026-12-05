@@ -23,6 +23,8 @@ import {
   DEFAULT_SETTINGS,
   listKeepaliveAccounts,
   keepaliveTick,
+  authFingerprint,
+  isRenewal,
 } from '../lib/provider-keepalive.mjs'
 const MIN = 60_000
 const HOUR = 3_600_000
@@ -210,6 +212,83 @@ test('uaFor 取各家客户端 UA，可被设置覆盖', () => {
   assert.equal(uaFor('qoder-cn', {}), 'Qoder')
   assert.equal(uaFor('trae-cn', { userAgents: { 'trae-cn': 'X/1' } }), 'X/1')
   assert.equal(uaFor('unknown-provider', {}), 'Mozilla/5.0')
+})
+
+test('authFingerprint 只取令牌指纹，读不到返回 null', () => {
+  const { dir } = tmpFile()
+  const authFile = join(dir, 'plugin-auth.json')
+  writeFileSync(authFile, JSON.stringify({ accounts: { 'qoder-cn': { auth: { access: 'acc1', refresh: 'ref1', expires: 1000 } } } }))
+  try {
+    const fp = authFingerprint(authFile, 'qoder-cn')
+    assert.equal(fp.access, 'acc1')
+    assert.equal(fp.refresh, 'ref1')
+    assert.equal(fp.expires, 1000)
+    assert.equal(authFingerprint(authFile, 'nope'), null)
+    assert.equal(authFingerprint(join(dir, 'missing.json'), 'qoder-cn'), null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('isRenewal：令牌内容变了或到期被推后都算续上', () => {
+  const base = { access: 'a', refresh: 'r', expires: 1000 }
+  assert.equal(isRenewal(base, { ...base }), false)
+  assert.equal(isRenewal(base, { ...base, access: 'a2' }), true)
+  assert.equal(isRenewal(base, { ...base, refresh: 'r2' }), true)
+  assert.equal(isRenewal(base, { ...base, expires: 2000 }), true)
+  assert.equal(isRenewal(base, { ...base, expires: 500 }), false)
+  assert.equal(isRenewal(null, base), false)
+  assert.equal(isRenewal(base, null), false)
+})
+
+test('runOnce 无响应头但 store 里令牌换了：仍记 renewed，并按新到期排下一轮', async () => {
+  const { dir, file } = tmpFile()
+  const authFile = join(dir, 'plugin-auth.json')
+  const now = 1_000_000_000_000
+  writeFileSync(authFile, JSON.stringify({ accounts: { 'qoder-cn': { auth: { access: 'acc-old', refresh: 'ref-old', expires: now + 2 * MIN } } } }))
+  try {
+    const accounts = [{ key: 'qoder-cn', provider: 'qoder-cn', accountId: 'q1', expires: now + 2 * MIN }]
+    const state = { settings: { enabled: true, jitterSec: 0 }, byAccount: { 'qoder-cn': { nextDueAt: now - 1 } }, events: [] }
+    // 探测过程中插件把新令牌写回 store（magpie 走 auth.refresh 时响应头是空的）
+    const fetchStub = async () => {
+      writeFileSync(authFile, JSON.stringify({ accounts: { 'qoder-cn': { auth: { access: 'acc-new', refresh: 'ref-new', expires: now + 30 * 24 * 3600_000 } } } }))
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' }
+    }
+    const r = await runOnce({
+      accounts, settings: { enabled: true, jitterSec: 0 }, state, now,
+      fetchImpl: fetchStub, modelFor: () => 'qoder-cn/qfmodel', base: 'http://x', file, authFile,
+    })
+    assert.equal(r.renewed, 1)
+    assert.equal(r.attempted[0].outcome, 'renewed')
+    const reloaded = readKeepaliveState(file)
+    assert.equal(reloaded.byAccount['qoder-cn'].renewals, 1)
+    assert.equal(reloaded.byAccount['qoder-cn'].lastOutcome, 'renewed')
+    // 下一轮按新到期（30 天后）排，而不是旧到期（2 分钟后）——否则会每 5 分钟重复续期
+    assert.ok(reloaded.byAccount['qoder-cn'].nextDueAt > now + 20 * 24 * 3600_000)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('runOnce store 未变：仍记 ok，不误判成 renewed', async () => {
+  const { dir, file } = tmpFile()
+  const authFile = join(dir, 'plugin-auth.json')
+  const now = 1_000_000_000_000
+  writeFileSync(authFile, JSON.stringify({ accounts: { k: { auth: { access: 'acc', refresh: 'ref', expires: now + 2 * MIN } } } }))
+  try {
+    const accounts = [{ key: 'k', provider: 'trae-cn', accountId: 'a', expires: now + 2 * MIN }]
+    const state = { settings: { enabled: true, jitterSec: 0 }, byAccount: { k: { nextDueAt: now - 1 } }, events: [] }
+    const fetchStub = async () => ({ ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' })
+    const r = await runOnce({
+      accounts, settings: { enabled: true, jitterSec: 0 }, state, now,
+      fetchImpl: fetchStub, modelFor: () => 'trae-cn/glm-5.3-flash', base: 'http://x', file, authFile,
+    })
+    assert.equal(r.renewed, 0)
+    assert.equal(r.attempted[0].outcome, 'ok')
+    assert.equal(readKeepaliveState(file).byAccount.k.renewals, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('probeOnce 把 provider 的 UA 带进请求头', async () => {
