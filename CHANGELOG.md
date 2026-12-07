@@ -11,6 +11,9 @@
 - 修：到期预警天数在页面上改了，摘要里的「快到期」条目不变 —— 两处各写死了一个 7 天，现在统一读同一个阈值
 - 修：保活失败只有一句「登录态可能已失效」，看不出真实原因（常见的是 refresh token 被吊销）。现在把上游返回的真实原因脱敏后带出来，并写进 provider 级汇总
 - 文档：页面标题、README 版本号、`PRODUCT.md` 与插件简介里的 provider 范围，全部对齐到 WorkBuddy / MiniMax Code / Trae CN / Qoder CN 四家；`PRODUCT.md` 里过时的仓库名与测试数一并更正
+- 新增：账号页与顶部摘要加「全部 / 国内版 / 国际版」区域切分，按当前 provider 页签过滤；`lib/engine/` 依赖收敛瘦身
+- 新增：MCP 工具扩到跨 provider —— `allkit_accounts`（按 provider 列账号，只读、不含令牌）、`allkit_quota`（按 provider 查额度明细，读不到给原因）；原 `pool` / `growth` / `usage` / `models` 行为不变
+- 改：今日体检摘要与红点按 provider 页签 + 区域分家，切到哪个 tab 就只看那个 provider 的签到 / 消耗 / 异常 / 到期，不再全 tab 共用一条 WorkBuddy 全局摘要（空区域不再冒用全局消耗）
 
 ## v0.1.2
 
