@@ -3,9 +3,13 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { viewOf, kindOf } from '../lib/view.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'allkit-view-'))
+// 必须先把配置目录指到临时目录，再动态导入 view.mjs：
+// viewOf 会经 buildMinimax 读取 $MAGPIE_CONFIG_DIR/plugin-auth.json，
+// 不隔离就会去读真实 ~/.config/magpie（CI/无插件环境直接 ENOENT）。
+process.env.MAGPIE_CONFIG_DIR = dir
+const { viewOf, kindOf } = await import('../lib/view.mjs')
 const authFile = join(dir, 'auth.json')
 const stateFile = join(dir, 'state.json')
 
@@ -18,6 +22,8 @@ writeFileSync(authFile, JSON.stringify({
   'workbuddy#eee': { type: 'api', key: 'sk-workbuddy-secret-abcd' },
 }))
 writeFileSync(stateFile, JSON.stringify({ accounts: { 'workbuddy#aaa': { region: 'cn', health: 'ok' }, 'workbuddy#bbb': { region: 'cn', health: 'bad' } } }))
+// buildMinimax 会读 plugin-auth.json，测试里给个空的，避免 ENOENT
+writeFileSync(join(dir, 'plugin-auth.json'), '{}')
 
 test('快照按账号列出、分区、健康状态，且不含令牌', async () => {
   const view = await viewOf({ authFile, stateFile, fetchQuota: false })
@@ -46,7 +52,27 @@ test('登录方式：浏览器 / 桌面 / API key 分得开', () => {
   assert.equal(kindOf({ type: 'oauth' }), 'none')
 })
 
-// 回归（issue #2 / PR #3）：DATA_FILE 曾经是 new URL(...).pathname，Windows 上得到
+// 回归（CARD-12）：顶部体检摘要曾只报 WorkBuddy、且把全局异常画在 WorkBuddy 账号数旁。
+// 现在按 provider × 区域各算一份；全局 digest/health/alerts 保留做兜底。
+test('digestByProvider / healthByProvider 按 provider 与区域分桶', async () => {
+  const view = await viewOf({ authFile, stateFile, fetchQuota: false })
+  const wb = view.digestByProvider?.workbuddy
+  assert.ok(wb, '应存在 workbuddy 摘要桶')
+  // 三个区域桶都在，且账号数与全局分区口径一致（cn 4 / intl 1 / all 5）
+  assert.equal(wb.all.total, 5)
+  assert.equal(wb.cn.total, 4)
+  assert.equal(wb.intl.total, 1)
+  // 另外三家 provider 也各有桶（无账号时是 0，不会因为没登录就缺失键）
+  for (const pid of ['minimax-code', 'trae-cn', 'qoder-cn']) {
+    assert.ok(view.digestByProvider[pid], `缺 ${pid} 摘要桶`)
+    assert.equal(view.digestByProvider[pid].all.total, 0)
+    assert.ok(view.healthByProvider[pid], `缺 ${pid} 体检桶`)
+  }
+  // 全局兜底仍在
+  assert.ok(view.digest)
+  assert.ok(view.health)
+})
+
 // "/C:/a%20b/page/data.js"，mkdir 会拼成 "C:\\C:\\..." 而 ENOENT，页面永远空白。
 test('DATA_FILE 是本机可用的绝对路径（Windows 上不能是 /C:/ 形式）', async () => {
   const { DATA_FILE } = await import('../lib/view.mjs')

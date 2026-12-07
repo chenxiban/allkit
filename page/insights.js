@@ -52,9 +52,14 @@
     const host = document.getElementById('digest')
     if (!host) return
     host.replaceChildren()
-    const dg = V?.digest ?? {}
-    const health = V?.health ?? { abnormal: 0, items: [] }
-    const alerts = V?.alerts ?? []
+    // 摘要跟着当前 provider tab + 区域 tab 走：只讲这一格自己的签到/异常/到期，
+    // 不再拿全局数字冒充（用户 2026-12-07 拍板：provider+区域都跟）。
+    const pid = UI?.provider || 'workbuddy'
+    const reg = UI?.tab || 'all'
+    const pick = (byProvider, global) => byProvider?.[pid]?.[reg] ?? byProvider?.[pid]?.all ?? global
+    const dg = pick(V?.digestByProvider, V?.digest) ?? {}
+    const health = pick(V?.healthByProvider, V?.health) ?? { abnormal: 0, items: [] }
+    const alerts = pick(V?.alertsByProvider, V?.alerts) ?? []
 
     const line = el('div', 'digest-line')
     line.append(el('span', 'digest-text', dg.text || '插件还没写快照，刷新一次就会显示今天的情况'))
@@ -65,9 +70,12 @@
     for (const it of health.items ?? []) rows.push({ name: it.label || it.key, reason: it.reason })
     for (const a of alerts ?? []) rows.push({ name: a.label || a.key, reason: a.text })
     // reminders 与 alerts 同源同阈值，登录/积分类条目完全重复；
-    // 只有 alerts 里没有的「需本人完成」人工任务值得单列。
-    for (const r of V?.reminders ?? []) {
-      if (r.type === 'manual') rows.push({ name: r.account, reason: r.text })
+    // 只有 alerts 里没有的「需本人完成」人工任务值得单列。reminders 是 WorkBuddy 专属，
+    // 且没有区域字段，只在整个 WorkBuddy tab（全部区域）时并入，别的 provider/区域不串。
+    if (pid === 'workbuddy' && reg === 'all') {
+      for (const r of V?.reminders ?? []) {
+        if (r.type === 'manual') rows.push({ name: r.account, reason: r.text })
+      }
     }
     if (rows.length) {
       const list = el('div', 'digest-items')
@@ -80,11 +88,16 @@
     }
   }
 
-  // 账号数旁边的红点：只在真有异常账号时出现
+  // 账号数旁边的红点：只在真有异常账号时出现。数值跟着当前 provider + 区域走，
+  // 而不是全局异常数——否则红点画在 WorkBuddy 账号数旁却统计了别家的异常。
   function paintHealthDot() {
     const dot = document.getElementById('health-dot')
     if (!dot) return
-    const n = Number(V?.health?.abnormal) || 0
+    const pid = UI?.provider || 'workbuddy'
+    const reg = UI?.tab || 'all'
+    const byProvider = V?.healthByProvider
+    const scoped = byProvider?.[pid]?.[reg] ?? byProvider?.[pid]?.all
+    const n = Number(scoped?.abnormal ?? V?.health?.abnormal) || 0
     dot.hidden = n === 0
     dot.textContent = String(n)
     dot.title = `${n} 个账号需要处理`
@@ -294,11 +307,13 @@
         paintHealthDot()
         paintTrend()
         paintBatch()
-        // 切 provider tab 时趋势和批量条要跟着变
+        // 切 provider tab 或区域 tab 时：趋势、批量条、摘要、红点都要跟着当前格重画
         UI?.onChange?.(() => {
           trendProvider = null
           paintTrend()
           paintBatch()
+          paintDigest()
+          paintHealthDot()
         })
       }).catch(() => {})
     } catch {
