@@ -2,6 +2,16 @@
 
 > 以下 v0.5.x 及更早为上游 wbkit 的历史记录；Allkit 自 0.1.1 起独立编号。
 
+## v0.1.3
+
+**把已经写好却没接上线的东西接上，并把四家 provider 的口径写进文档**
+
+- 修：点 MiniMax Code 的「全部签到」什么都不发生 —— 消费手动签到请求的函数写好了却没被插件入口引用，按钮点下去只是往 options 里写了个没人读的键
+- 修：签到状态读不到 magpie 原生账本 —— 路径拼的是 `~/.config/magpie/`，而 magpie 实际写在配置目录下；同时原生账本的键只认 `workbuddy|` 前缀，Trae CN / Qoder CN / MiniMax Code 的签到记录认不出来。现在路径按 magpie 的解析规则取，前缀按 provider 匹配
+- 修：到期预警天数在页面上改了，摘要里的「快到期」条目不变 —— 两处各写死了一个 7 天，现在统一读同一个阈值
+- 修：保活失败只有一句「登录态可能已失效」，看不出真实原因（常见的是 refresh token 被吊销）。现在把上游返回的真实原因脱敏后带出来，并写进 provider 级汇总
+- 文档：页面标题、README 版本号、`PRODUCT.md` 与插件简介里的 provider 范围，全部对齐到 WorkBuddy / MiniMax Code / Trae CN / Qoder CN 四家；`PRODUCT.md` 里过时的仓库名与测试数一并更正
+
 ## v0.1.2
 
 **体检摘要、用量趋势、批量操作、排序预警，以及刷新/续期两个真 bug 的修复**

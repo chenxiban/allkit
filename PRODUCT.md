@@ -8,43 +8,49 @@ web
 
 ## Users
 
-在 magpie 里使用 WorkBuddy 的个人用户（通过社区插件登录 WorkBuddy），以及本插件的作者本人。典型场景：日常维护多个 WorkBuddy 国内个人账号——导入/导出/切换账号、看余额与积分包、每日签到、派猫猫旅行、跑成长任务、查模型与用量。多个账号是常态（作者本机 3 个）。
+在 magpie 里使用国内 AI 编程工具（WorkBuddy、MiniMax Code、Trae CN、Qoder CN）个人账号的个人用户，以及本插件的作者本人。典型场景：日常维护多个国内个人账号——导入/导出/切换账号、看余额与积分包、每日签到、给快过期的登录态续期、查用量。多个账号是常态（作者线上 27 个：WorkBuddy 13 / MiniMax Code 11 / Trae CN 2 / Qoder CN 1）。
 
 ## Product Purpose
 
-把 magpie 上 WorkBuddy 的日常操作集中到一个插件、一个账号页：让用户看清每个账号的状态与积分，常用动作（签到 / 旅行 / 成长任务）能一键或定时完成，不必手动跑 CLI 或在多个插件之间来回。成功 = 打开账号页几秒内看清"哪些账号可用、还剩多少积分、今天该做什么"，并能直接做完。
+把 magpie 上各家 provider 的日常操作集中到一个插件、一个账号页：让用户看清每个账号的状态与积分，常用动作（签到 / 保活续期 / 导入导出）能一键或定时完成，不必手动跑 CLI 或在多个插件之间来回。成功 = 打开账号页几秒内看清"哪些账号可用、还剩多少积分、今天该做什么、谁的登录态快过期"，并能直接做完。
 
 ## Positioning
 
-补位而非替代。供应商、登录、请求签名与余额接口由社区插件 `@magpie-community/opencode-workbuddy-auth` 提供；allkit 只补它没有的部分（账号池、签到补位、猫猫旅行、成长任务流水线、模型目录、官方用量、账号页），**不注册 provider、不接管登录**，因此不会和社区插件抢 provider id，也不会在供应商页多出"未登录"卡。
+补位而非替代。供应商、登录、请求签名与余额接口由各家的社区插件提供（`@magpie-community/opencode-workbuddy-auth`、`opencode-minimax-auth`、`opencode-trae-auth`、`opencode-qoder-auth`）；allkit 只补它们没有的部分（账号池、签到补位、保活续期、到期预警、用量趋势、导入导出、账号页），**不注册 provider、不接管登录**，因此不会和社区插件抢 provider id，也不会在供应商页多出"未登录"卡。
 
 ## Operating Context
 
-- 运行在 magpie 插件宿主内；账号登录态来自 `~/.config/magpie/plugin-auth.json`。
+- 运行在 magpie 插件宿主内；账号登录态来自 magpie 配置目录下的 `plugin-auth.json`（路径按 `MAGPIE_CONFIG_DIR` → `XDG_CONFIG_HOME/magpie` → `~/.config/magpie` 顺序解析）。
 - 插件页是沙盒 iframe：**没有网络、不能弹窗**；数据来自插件加载时写的一份 `page/data.js` 只读快照，页面「刷新」按钮通过改 options 触发插件重载、重新生成快照。
-- 服务对象是**国内版个人账号**（provider `workbuddy`、无 `enterpriseId`）；国际版只做只读展示。
-- 依赖 magpie 原生的 WorkBuddy 签到记录（`workbuddy-checkin.json`）做补位判定。
+- 服务的账号按 provider 分：WorkBuddy（含 `workbuddy-ai` 国际版）、MiniMax Code、Trae CN、Qoder CN。WorkBuddy 账号另有地区维度（大陆 / 港澳台 / 国际），判定见 `lib/region.mjs`。
+- 依赖 magpie 原生签到记录（`plugin-checkin.json`，键形如 `<provider>|<账号键>`）做补位判定；`workbuddy-checkin.json` 是旧的原生 WorkBuddy 账本。
 
 ## Capabilities and Constraints
 
 能力：
 - 账号池：导入 / 导出（wb-switch 格式）/ adopt（把孤儿账号键改回已装插件声明的 id）
-- 每日签到：先看 magpie 原生记录，没签过才补；可开关 + 时间
-- 猫猫旅行：开关 + 间隔（默认 30 分钟），插件加载/请求时按间隔推进
-- 成长任务：`allkit_growth action=task` 走进程内引擎流水线（接取→点亮→轮询→达标领奖）；可选 `autoTasks` 每日按北京时间自动跑一轮
+- 每日签到：先看 magpie 原生记录，没签过才补；可开关 + 时间。WorkBuddy 走 magpie 原生调度，MiniMax Code / Trae CN / Qoder CN 支持「立即签到」手动补签（Trae 走官方 `checkin_credits` status/claim，Qoder 走每日 `campaigns` 领取）
+- 自动保活：按各账号到期时间排期（带 ±抖动错峰），进入续期窗口前用**该账号本身**经 magpie 网关发一个 1-token 请求触发上游刷新（带 `X-Magpie-Account` 钉住账号、戴对应客户端 UA，不耗额度）
+- 到期预警：登录态与积分包快到期时列进体检摘要，阈值（默认 7 天，1–30 可调）页面可改
+- 今日体检：登录态异常、今天签到失败或要验证码、保活失败的账号列出来，账号数旁挂红点，判定全部来自本地状态文件
+- 用量趋势：近 30 天每日消耗折线（7/30 天可切），按 provider 分开画；缺数据的日期断开不补零
+- 账号导入/导出：WorkBuddy 走 wb-switch；MiniMax Code / Trae CN / Qoder CN 各用本 provider 的 JSON，导入先 dry-run 预览、落库前自动备份 `plugin-auth.json`
 - 模型目录：`allkit_models` 直连读 `/v3/config`（只读，不调模型、不花积分）
 - 官方用量：`allkit_usage`
-- 账号页：卡片 / 紧凑两种密度；余额、积分包（前 5，总数另记）、健康、签到、旅行、今日统计、提醒、任务进度、最近执行历史；每账号 签到/旅行/成长 按钮
+- 猫猫旅行：开关 + 间隔（默认 30 分钟），插件加载/请求时按间隔推进
+- 成长任务：`allkit_growth action=task` 走进程内引擎流水线（接取→点亮→轮询→达标领奖）；可选 `autoTasks` 每日按北京时间自动跑一轮
+- 账号页：按 provider 分页签；卡片 / 紧凑两种密度；余额、积分包、健康、签到、今日统计、提醒、每账号 签到/保活/导入导出 按钮；排序、置顶、隐藏零余额、预警天数存 options
 
 约束：
 - 0.5.0 起**没有本地服务/端口**，全部在插件进程内跑
 - ESM、零 npm 依赖、测试用 `node:test`
 - 沙盒页不能联网，所有动作只能写进 options 由插件在加载/请求时消费
 - 令牌（access/refresh）**绝不进页面快照**；含 token 的导出只在显式点「导出」时生成
+- 保活的定位是「隔几天主动发一个最小请求」，与 magpie 原生的「有请求才续」不是一回事，不互相替代
 
 明确未决：
 - `autoTasks` 默认关闭，由用户在面板里自行开启
-- 国际版只读展示，不做国际版任务自动化
+- 国际版账号只做只读展示，不做国际版任务自动化
 
 ## Brand Commitments
 
@@ -55,8 +61,8 @@ web
 
 ## Evidence on Hand
 
-- 仓库 `zseeu1/allkit`：README、CHANGELOG、NOTICE、62 条测试；真实市场验证来自 GitHub issues（Windows 路径、Docker 路径、任务调度等）。
-- 真实账号、余额、令牌仅存在于本机 `~/.config/magpie`，不得写入仓库、页面快照或对外传播。
+- 仓库 `chenxiban/allkit`（gitee `yongjiachenAdvance/allkit`）：README、CHANGELOG、NOTICE、24 个测试文件；真实市场验证来自 GitHub issues（Windows 路径、Docker 路径、任务调度等）。
+- 真实账号、余额、令牌仅存在于部署机上的 magpie 配置目录，不得写入仓库、页面快照或对外传播。
 - 没有对外 testimonials、客户案例、benchmark 数据；未来工作不得编造。
 
 ## Product Principles
