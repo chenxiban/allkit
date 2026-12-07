@@ -182,13 +182,17 @@ export const WorkBuddyKit = async (input, options) => {
 
   return {
     tool: makeTools(input?.client),
-    // 每次走 WorkBuddy 的请求都顺带看一眼（内部 5 分钟一次 + 各自节流）
-    'chat.headers': async (input) => {
-      if (input?.model?.providerID === 'workbuddy') tickLater(opts, 'chat')
+    // 任何 provider 的请求都顺带看一眼（内部 5 分钟一次 + 各自节流）。
+    // 早期版本只认 workbuddy，那是「签到与旅行只服务 WorkBuddy」的年代留下的：
+    // 当时 Trae / Qoder / MiniMax 还没有各自的 tick。现在四家都有 tick 了，
+    // 再按 providerID 限定，等于只用新 provider 的人永远等不到自动签到与保活。
+    'chat.headers': async () => {
+      tickLater(opts, 'chat')
       return {}
     },
   }
 }
 
 // 给测试和 CLI 用；不是插件函数，magpie 不会调用它。
-export const _internal = { refreshPage, checkinTick, travelTick, transferTick, adoptTick, keepaliveStep, consumePendingAction, runAutoTasks }
+// tickState 暴露节流状态，测试要断言「非 WorkBuddy 的请求也会触发 tick」。
+export const _internal = { refreshPage, checkinTick, travelTick, transferTick, adoptTick, keepaliveStep, consumePendingAction, runAutoTasks, tickState: () => ({ lastTickAt, ticking }) }
