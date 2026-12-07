@@ -6,7 +6,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-test('WorkBuddyKit 合并后工具面 = pool/growth/usage/tasks/models，快照无令牌', async () => {
+test('WorkBuddyKit 合并后工具面 = pool/growth/usage/models/accounts/quota，快照无令牌', async () => {
   const home = mkdtempSync(join(tmpdir(), 'allkit-it-'))
   const cfg = join(home, '.config', 'magpie')
   mkdirSync(cfg, { recursive: true })
@@ -20,7 +20,7 @@ test('WorkBuddyKit 合并后工具面 = pool/growth/usage/tasks/models，快照�
     const { WorkBuddyKit } = await import('../../index.mjs')
     const plugin = await WorkBuddyKit({ client: null }, { service: 'off' })
     const names = Object.keys(plugin.tool).sort()
-    assert.deepEqual(names, ['growth', 'models', 'pool', 'usage'])
+    assert.deepEqual(names, ['accounts', 'growth', 'models', 'pool', 'quota', 'usage'])
     assert.equal(typeof plugin['chat.headers'], 'function')
     const dataFile = join(process.cwd(), 'page', 'data.js')
     if (existsSync(dataFile)) {
