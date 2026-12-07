@@ -10,8 +10,24 @@
   let active = 'workbuddy'
   // 总量条口径：已用 / 剩余。所有 provider 共用一个模式，切换后全局一致。
   let totalMode = 'used'
-  // 跨脚本共享状态（app.js 建、这里用）：provider tab 与账号密度三处共用一份。
-  const UI = (globalThis.ALLKIT_UI ??= { provider: 'workbuddy', density: 'card', listeners: [], onChange() {}, emit() {} })
+  // 跨脚本共享状态（app.js 建、这里用）：provider tab、账号密度、区域页签三处共用一份。
+  // 兜底对象也带上 tab 与可用的订阅能力，避免 app.js 还没跑时这里直接崩。
+  const UI = (globalThis.ALLKIT_UI ??= {
+    provider: 'workbuddy',
+    density: 'card',
+    tab: 'all',
+    listeners: [],
+    onChange(fn) {
+      this.listeners.push(fn)
+    },
+    emit(kind) {
+      for (const fn of this.listeners) {
+        try {
+          fn(kind)
+        } catch (e) {}
+      }
+    },
+  })
   active = UI.provider || 'workbuddy'
 
   const el = (t, c, x) => {
@@ -37,6 +53,10 @@
   // 保活结果的中文标签（后端给的是 renewed/kept/...，页面只做展示映射）。
   const KA_OUT = { ok: '成功（已保活）', renewed: '已续期', kept: '无需续期', resting: '账号休息中', failed: '失败', expired: '已过期', skipped: '跳过' }
   const kaOutcome = (o) => KA_OUT[o] || o || '—'
+  // 「今天已签」的判定：既包括 claimed（这次真领到了），也包括 done（状态页已显示签过）。
+  // 只数当前区域页签下的账号 —— 切到国际版时国内账号不该再占分母。
+  const claimedToday = (rows) =>
+    (rows ?? []).filter((a) => a.checkin?.isToday && (a.checkin.outcome === 'claimed' || a.checkin.outcome === 'done')).length
   // 脱敏镜像：后端写快照前已经抹过一遍，这里再抹一次，
   // 防的是旧版本写下的快照。规则与 lib/provider-keepalive.mjs 的 redactSecrets 一致。
   const redactSecrets = (t) => String(t ?? '')
@@ -99,6 +119,27 @@
     }
   }
 
+  // provider 页签上的账号数按当前区域页签算：切到国际版后，
+  // Trae/Qoder/MiniMax 这些只有国内版的 provider 计数应该是 0，而不是仍显示全量。
+  function paintProviderTabCounts() {
+    const bar = document.getElementById('ptabs')
+    if (!bar) return
+    const btns = bar.querySelectorAll('.seg-btn')
+    let i = 0
+    if (btns[i]) {
+      const wb = (V?.accounts ?? []).filter((a) => UI.tab === 'all' || (a.region ?? 'cn') === UI.tab)
+      btns[i].textContent = `WorkBuddy ${wb.length}`
+      i += 1
+    }
+    for (const id of provIds) {
+      const b = btns[i]
+      i += 1
+      if (!b) continue
+      const rows = (provs[id].accounts ?? []).filter((a) => UI.tab === 'all' || (a.region ?? 'cn') === UI.tab)
+      b.textContent = `${provs[id].label} ${rows.length}`
+    }
+  }
+
   function buildTotalBar(stats, mode, setMode) {
     const limit = Number(stats.totalLimit) || 0
     const remain = Number(stats.totalRemaining) || 0
@@ -139,13 +180,43 @@
     b.append(vv)
     host.append(b)
   }
-  function metricOverview(p) {
-    const s = p.stats || {}
+  // 按当前区域页签重算 provider 的统计口径。
+  // 后端给的 p.stats 是全量数字，切到国内版/国际版后如果还用它，
+  // 概览里的「账号数 / 剩余积分 / 今日所得」会跟下方列表对不上。
+  function scopedStats(rows) {
+    const num = (f) => rows.reduce((x, a) => x + (Number(a[f]) || 0), 0)
+    const now = Date.now()
+    // 可用判定跟后端一致：能自动续期的算可用；否则看登录/令牌到期时间。
+    const usable = rows.filter((a) => {
+      if (a.autoRenew) return true
+      const at = Number(a.expires) || Number(a.tokenExpires) || 0
+      return !at || at > now
+    }).length
+    let nearest = null
+    for (const a of rows) {
+      if (a.autoRenew) continue
+      const at = Number(a.expires) || Number(a.tokenExpires) || 0
+      if (!at || at <= now) continue
+      if (!nearest || at < nearest.at) nearest = { at, accountId: a.accountId || a.uid, remaining: a.remaining }
+    }
+    return {
+      total: rows.length,
+      usable,
+      totalLimit: num('limit'),
+      totalRemaining: num('remaining'),
+      todayEarned: num('todayEarned'),
+      todayUsed: num('todayUsed'),
+      nearestExpiry: nearest,
+    }
+  }
+
+  function metricOverview(p, rows) {
+    const s = scopedStats(rows)
     const ov = document.getElementById('overview')
     if (!ov) return
     ov.replaceChildren()
     addMetric(ov, '剩余积分', fmtNum(s.totalRemaining ?? 0), `/ ${fmtNum(s.totalLimit ?? 0)} 分`)
-    addMetric(ov, '账号', String(s.total ?? p.accounts.length), `可用 ${s.usable ?? p.accounts.length}`)
+    addMetric(ov, '账号', String(s.total ?? 0), `可用 ${s.usable ?? 0}`)
     const ne = s.nearestExpiry
     const nearBox = el('div', 'ov')
     nearBox.append(el('div', 'ov-k', '最近到期'))
@@ -156,7 +227,7 @@
       const dl = loginDays(ne.at)
       nv.append(el('strong', null, `${pp(d.getMonth() + 1)}/${pp(d.getDate())} ${pp(d.getHours())}:${pp(d.getMinutes())}`))
       nv.append(el('span', 'ov-sub', `${dl > 0 ? dl + ' 天后' : '已过期'} · …${String(ne.accountId || '').slice(-6)} 剩 ${fmtNum(ne.remaining)} 分`))
-    } else if (p.accounts.some((a) => a.autoRenew)) {
+    } else if (rows.some((a) => a.autoRenew)) {
       // 全部账号自动续期时，访问令牌几小时一换，报「最近到期」会误导成今天到期，改报自动续期。
       nv.append(el('strong', null, '自动续期'))
       nv.append(el('span', 'ov-sub', '登录态有效，令牌到期由刷新令牌续期'))
@@ -439,15 +510,20 @@
   }
 
   function renderProvider(p) {
-    metricOverview(p)
     const accountsHost = document.getElementById('accounts')
+
+    // 区域页签（全部/国内版/国际版）对 provider 面板同样生效。
+    // provider 账号的区域字段由后端给（Trae/Qoder/MiniMax 都是国内版），
+    // 切到国际版时这些 provider 的列表会空掉 —— 这是事实，不是 bug。
+    const rows = (p.accounts ?? []).filter((a) => UI.tab === 'all' || (a.region ?? 'cn') === UI.tab)
+    metricOverview(p, rows)
 
     // 签到条：只有支持手动签到的 provider 才给按钮；其余显示 Magpie 原生签到状态
     let bar = document.getElementById('mmcheckin')
     if (bar) bar.remove()
     bar = el('div', 'mm-checkinbar')
     bar.id = 'mmcheckin'
-    bar.append(el('span', 'mm-checkin-info', `${p.label}：今日已签 ${p.stats.claimedToday ?? 0} / ${p.stats.total ?? 0}`))
+    bar.append(el('span', 'mm-checkin-info', `${p.label}：今日已签 ${claimedToday(rows)} / ${rows.length}`))
     if (p.manual) {
       const btn = el('button', 'btn primary', '立即签到')
       btn.type = 'button'
@@ -478,13 +554,13 @@
       accountsHost.className = UI.density === 'compact' ? 'rows' : 'cards'
       accountsHost.replaceChildren()
       if (UI.density === 'compact') {
-        for (const a of p.accounts) { const [r, d] = compactRow(a); accountsHost.append(r); accountsHost.append(d) }
+        for (const a of rows) { const [r, d] = compactRow(a); accountsHost.append(r); accountsHost.append(d) }
       } else {
-        for (const a of p.accounts) accountsHost.append(mmCard(a))
+        for (const a of rows) accountsHost.append(mmCard(a))
       }
     }
     const count = document.getElementById('count')
-    if (count) count.textContent = String(p.stats?.total ?? p.accounts.length)
+    if (count) count.textContent = String(rows.length)
     const lab = document.getElementById('provLabel')
     if (lab) lab.textContent = `${p.label} 账号`
 
@@ -544,7 +620,9 @@
       s.style.display = isWB ? '' : 'none'
     })
     const seg = document.getElementById('seg')
-    if (seg) seg.style.display = isWB ? '' : 'none'
+    // 区域页签现在是全 provider 通用的（用户拍板：全部/国内版/国际版都要能选），
+    // 所以不再跟着 provider 切换藏起来。
+    if (seg) seg.style.display = ''
     // 密度只有一套，两个 tab 共用
     const dens = document.getElementById('density')
     if (dens) dens.style.display = ''
@@ -552,11 +630,20 @@
     if (isWB) renderWorkbuddy()
     else if (provs[active]) renderProvider(provs[active])
     paintTabs()
+    paintProviderTabCounts()
   }
 
   function init() {
     paintTabs()
     render()
+  }
+  // 区域页签变化时重画当前 provider 的账号列表。
+  // app.js 的 #seg 点击会调 UI.setTab → emit('tab')，这里接住。
+  // 注册放在顶层（不放在 init 里）：init 延后 600ms，用户点 tab 时订阅必须已经在。
+  if (typeof UI.onChange === 'function') {
+    UI.onChange((kind) => {
+      if (kind === 'tab') render()
+    })
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(init, 600))
   else setTimeout(init, 600)

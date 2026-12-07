@@ -65,6 +65,7 @@ let warnDays = 7
 const UI = (globalThis.ALLKIT_UI ??= {
   provider: 'workbuddy',
   density: 'card',
+  tab: 'all',
   listeners: [],
   onChange(fn) {
     this.listeners.push(fn)
@@ -85,6 +86,13 @@ const UI = (globalThis.ALLKIT_UI ??= {
     if (this.density === id) return
     this.density = id
     this.emit('density')
+  },
+  // 区域页签（全部/国内版/国际版）现在是全局的 —— 切 provider 时也保留，
+  // provider 面板里的账号列表跟着一起过滤。
+  setTab(id) {
+    if (this.tab === id) return
+    this.tab = id
+    this.emit('tab')
   },
 })
 
@@ -129,6 +137,8 @@ function paintTabs() {
     b.type = 'button'
     b.onclick = () => {
       tab = t.id
+      // 通知 providers.js：区域页签是跨 provider 的，切了要重画 provider 账号列表
+      UI.setTab(t.id)
       paintTabs()
       paintOverview()
       paintAccounts()
@@ -802,7 +812,10 @@ async function boot() {
     await magpie.ready
     const opts = (await magpie.options.get()) || {}
     LIVE = opts
-    if (opts.tab && TABS.some((t) => t.id === opts.tab)) tab = opts.tab
+    if (opts.tab && TABS.some((t) => t.id === opts.tab)) {
+      tab = opts.tab
+      UI.tab = opts.tab
+    }
     if (opts.density && DENSITY.some((d) => d.id === opts.density)) UI.density = opts.density
     if (opts.sortBy && SORT_MODES.some((m) => m.id === opts.sortBy)) sortBy = opts.sortBy
     hideZero = opts.hideZero === true
