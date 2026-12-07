@@ -64,6 +64,11 @@
     const rows = []
     for (const it of health.items ?? []) rows.push({ name: it.label || it.key, reason: it.reason })
     for (const a of alerts ?? []) rows.push({ name: a.label || a.key, reason: a.text })
+    // reminders 与 alerts 同源同阈值，登录/积分类条目完全重复；
+    // 只有 alerts 里没有的「需本人完成」人工任务值得单列。
+    for (const r of V?.reminders ?? []) {
+      if (r.type === 'manual') rows.push({ name: r.account, reason: r.text })
+    }
     if (rows.length) {
       const list = el('div', 'digest-items')
       for (const r of rows.slice(0, 6)) {
