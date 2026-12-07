@@ -37,6 +37,13 @@
   // 保活结果的中文标签（后端给的是 renewed/kept/...，页面只做展示映射）。
   const KA_OUT = { ok: '成功（已保活）', renewed: '已续期', kept: '无需续期', failed: '失败', expired: '已过期', skipped: '跳过' }
   const kaOutcome = (o) => KA_OUT[o] || o || '—'
+  // 脱敏镜像：后端写快照前已经抹过一遍，这里再抹一次，
+  // 防的是旧版本写下的快照。规则与 lib/provider-keepalive.mjs 的 redactSecrets 一致。
+  const redactSecrets = (t) => String(t ?? '')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer ***')
+    .replace(/\b(sk-[A-Za-z0-9_-]{6,})/g, 'sk-***')
+    .replace(/\b((?:refresh|access|id)?_?token|refresh|access)(\s*[=:]\s*)("?)[^\s",}&]+/gi, '$1$2$3***')
+    .replace(/\b(api[_-]?key|secret|authorization)(\s*[=:]\s*)("?)[^\s",}&]+/gi, '$1$2$3***')
   const statusOf = (a) => {
     if (!a.checkin) return ['无记录', 'idle']
     const o = OUT[a.checkin.outcome] || [a.checkin.outcome || '未知', 'idle']
@@ -384,7 +391,10 @@
     const nextTxt = k.nextAt ? `下次 ${fmtDate(k.nextAt)}` : '下次待排期'
     info.append(el('span', 'mm-ka-meta', `${lastTxt} · ${nextTxt}`))
     if (en && (k.lastOutcome === 'failed' || k.lastOutcome === 'expired')) {
-      info.append(el('span', 'mm-ka-warn', '上次未续上，建议立即保活'))
+      // 把上游真实原因带上：只有「未续上」四个字，用户不知道该重登还是该等。
+      // 快照可能是旧版本写的（未脱敏），所以页面这一侧再抹一遍敏感片段。
+      const detail = redactSecrets(String(k.lastError || '')).replace(/\s+/g, ' ').trim()
+      info.append(el('span', 'mm-ka-warn', detail ? `上次未续上：${detail}` : '上次未续上，建议立即保活'))
     }
     bar.append(info)
     const acts = el('div', 'mm-ka-actions')
