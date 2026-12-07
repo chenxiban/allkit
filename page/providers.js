@@ -35,7 +35,7 @@
   }
   const OUT = { claimed: ['已签到', 'ok'], done: ['今天已签过', 'ok'], ineligible: ['无资格', 'warn'], inactive: ['未开启', 'warn'], failed: ['失败', 'bad'] }
   // 保活结果的中文标签（后端给的是 renewed/kept/...，页面只做展示映射）。
-  const KA_OUT = { ok: '成功（已保活）', renewed: '已续期', kept: '无需续期', failed: '失败', expired: '已过期', skipped: '跳过' }
+  const KA_OUT = { ok: '成功（已保活）', renewed: '已续期', kept: '无需续期', resting: '账号休息中', failed: '失败', expired: '已过期', skipped: '跳过' }
   const kaOutcome = (o) => KA_OUT[o] || o || '—'
   // 脱敏镜像：后端写快照前已经抹过一遍，这里再抹一次，
   // 防的是旧版本写下的快照。规则与 lib/provider-keepalive.mjs 的 redactSecrets 一致。

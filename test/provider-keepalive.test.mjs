@@ -302,6 +302,99 @@ test('probeOnce 把 provider 的 UA 带进请求头', async () => {
   assert.equal(seen.headers['Content-Type'], 'application/json')
 })
 
+test('probeOnce 带上 X-Magpie-Account 钉住目标账号', async () => {
+  let seen = null
+  const fetchStub = async (url, opts) => {
+    seen = opts
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' }
+  }
+  await probeOnce({ base: 'http://x', model: 'workbuddy/hy4flash-free', fetchImpl: fetchStub, account: 'dd7a1e5e6ef3d922' })
+  assert.equal(seen.headers['X-Magpie-Account'], 'dd7a1e5e6ef3d922')
+})
+
+test('probeOnce 的账号名非 ASCII 时百分号编码（HTTP 头只吃 latin-1）', async () => {
+  let seen = null
+  const fetchStub = async (url, opts) => {
+    seen = opts
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' }
+  }
+  await probeOnce({ base: 'http://x', model: 'workbuddy/hy4flash-free', fetchImpl: fetchStub, account: 'A小佳佳' })
+  assert.equal(seen.headers['X-Magpie-Account'], 'A%E5%B0%8F%E4%BD%B3%E4%BD%B3')
+})
+
+test('probeOnce 不传账号时不带 X-Magpie-Account（退化成随机路由）', async () => {
+  let seen = null
+  const fetchStub = async (url, opts) => {
+    seen = opts
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' }
+  }
+  await probeOnce({ base: 'http://x', model: 'workbuddy/hy4flash-free', fetchImpl: fetchStub })
+  assert.equal('X-Magpie-Account' in seen.headers, false)
+})
+
+test('probeOnce 账号在休息期（429 + rests until）记 resting 而不是 failed', async () => {
+  const fetchStub = async () => ({
+    ok: false,
+    status: 429,
+    headers: { get: () => null },
+    text: async () => 'X-Magpie-Account: workbuddy (135****2796) rests until 2026-12-07T11:00:00Z; no other account is tried in its place',
+  })
+  const r = await probeOnce({ base: 'http://x', model: 'workbuddy/hy4flash-free', fetchImpl: fetchStub, account: '135xxxx2796' })
+  assert.equal(r.outcome, 'resting')
+  assert.equal(r.status, 429)
+  assert.ok(r.error.includes('rests until'))
+})
+
+test('probeOnce 其它 429（额度上限之类）仍记 failed', async () => {
+  const fetchStub = async () => ({
+    ok: false,
+    status: 429,
+    headers: { get: () => null },
+    text: async () => 'quota exceeded for this account',
+  })
+  const r = await probeOnce({ base: 'http://x', model: 'workbuddy/hy4flash-free', fetchImpl: fetchStub, account: 'x' })
+  assert.equal(r.outcome, 'failed')
+})
+
+test('runOnce 把账号标识传给探针（钉住要保活的那一个）', async () => {
+  const { dir, file } = tmpFile()
+  try {
+    const now = 1_000_000_000_000
+    const accounts = [{ key: 'workbuddy#a', provider: 'workbuddy', accountId: 'dd7a1e5e6ef3d922', expires: now + 5 * MIN }]
+    const state = { settings: { enabled: true, jitterSec: 0 }, byAccount: { 'workbuddy#a': { nextDueAt: now - 1 } }, events: [] }
+    let seen = null
+    const fetchStub = async (url, opts) => {
+      seen = opts
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' }
+    }
+    await runOnce({ accounts, settings: { enabled: true, jitterSec: 0 }, state, now, fetchImpl: fetchStub, modelFor: () => 'workbuddy/hy4flash-free', base: 'http://x', file })
+    assert.equal(seen.headers['X-Magpie-Account'], 'dd7a1e5e6ef3d922')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('runOnce 账号休息期不计入失败，状态记 resting', async () => {
+  const { dir, file } = tmpFile()
+  try {
+    const now = 1_000_000_000_000
+    const accounts = [{ key: 'workbuddy#a', provider: 'workbuddy', accountId: 'resting-one', expires: now + 5 * MIN }]
+    const state = { settings: { enabled: true, jitterSec: 0 }, byAccount: { 'workbuddy#a': { nextDueAt: now - 1 } }, events: [] }
+    const fetchStub = async () => ({
+      ok: false,
+      status: 429,
+      headers: { get: () => null },
+      text: async () => 'X-Magpie-Account: workbuddy (135****2796) rests until 2026-12-07T11:00:00Z',
+    })
+    await runOnce({ accounts, settings: { enabled: true, jitterSec: 0 }, state, now, fetchImpl: fetchStub, modelFor: () => 'workbuddy/hy4flash-free', base: 'http://x', file })
+    const reloaded = readKeepaliveState(file)
+    assert.equal(reloaded.byAccount['workbuddy#a'].lastOutcome, 'resting')
+    assert.equal(reloaded.byAccount['workbuddy#a'].renewals, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('listKeepaliveAccounts 只挑受支持 provider，兼容 {accounts} 包装', () => {
   const { dir } = tmpFile()
   const authFile = join(dir, 'plugin-auth.json')
