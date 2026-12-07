@@ -8,7 +8,7 @@
 // 作者：sunnychen
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -89,6 +89,9 @@ test('原生今天已 claimed → 手动签到不打接口，记 done + source m
     assert.equal(r.results[0].outcome, 'done')
     assert.equal(r.results[0].source, 'magpie')
     assert.equal(r.results[0].credit, 100)
+    // 原生补位的结果不写进手动文件：那个文件只记本插件真打过接口的东西。
+    const manual = JSON.parse(readFileSync(join(CFG, 'allkit-provider-checkin.json'), 'utf8'))
+    assert.equal(manual.byProvider?.['trae-cn']?.['trae-cn'], undefined, '原生结果不该写进手动状态文件')
   } finally {
     f.restore()
   }
@@ -138,6 +141,9 @@ test('MiniMax：原生今天已 claimed → 不打接口', async () => {
     assert.equal(r.results[0].outcome, 'done')
     assert.equal(r.results[0].source, 'magpie')
     assert.equal(r.results[0].credit, 400)
+    // 原生补位的结果同样不写进手动文件。
+    const manual = JSON.parse(readFileSync(join(CFG, 'allkit-minimax-checkin.json'), 'utf8'))
+    assert.equal(manual.byKey?.['minimax-code'], undefined, '原生结果不该写进手动状态文件')
   } finally {
     f.restore()
   }
