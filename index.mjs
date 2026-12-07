@@ -17,6 +17,7 @@ import { consumePendingImport, consumePendingExport } from './lib/transfer.mjs'
 import { consumePendingAction, runAutoTasks } from './lib/actions.mjs'
 import { consumePendingImport as consumeMinimaxImport, consumePendingExport as consumeMinimaxExport } from './lib/minimax-transfer.mjs'
 import { consumePendingProviderCheckin } from './lib/provider-checkin.mjs'
+import { consumePendingMinimaxCheckin } from './lib/minimax-checkin.mjs'
 import { consumePendingProviderImport, consumePendingProviderExport } from './lib/provider-transfer.mjs'
 import { keepaliveTick } from './lib/provider-keepalive.mjs'
 
@@ -147,6 +148,12 @@ export const WorkBuddyKit = async (input, options) => {
       const pc = await consumePendingProviderCheckin(opts)
       if (pc?.pending) log(`providerCheckin(${pc.provider}): ${(pc.results ?? []).map((x) => `${x.accountId}=${x.outcome}`).join(' ')}`)
     } catch (e) { log('providerCheckin failed:', e?.message ?? e) }
+    // MiniMax 用的是另一个 pending 键（pendingMinimaxCheckin），必须分开消费：
+    // 两个消费方读同一个时间戳会互相触发，点 MiniMax 签到会顺带把 Trae/Qoder 也签一遍。
+    try {
+      const mc = await consumePendingMinimaxCheckin(opts)
+      if (mc?.pending) log(`minimaxCheckin: ${(mc.results ?? []).map((x) => `${x.accountId}=${x.outcome}`).join(' ')}`)
+    } catch (e) { log('minimaxCheckin failed:', e?.message ?? e) }
     await checkinTick(opts, 'load')
     await travelTick(opts, 'load')
     try {
