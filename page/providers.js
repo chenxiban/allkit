@@ -453,19 +453,37 @@
     if (bar) bar.remove()
     const k = p.keepalive || {}
     const en = k.enabled !== false
+    // 后端 keepaliveSummary 已给账号计数（total/ok/failed/resting/lastFailedLabel/needsRelogin），页面只读不算。
+    const total = Number(k.total) || 0
+    const okN = Number(k.ok) || 0
+    const failN = Number(k.failed) || 0
+    const restingN = Number(k.resting) || 0
+    const hasRun = total > 0 && Number(k.lastAt) > 0
     bar = el('div', 'mm-kabar')
     bar.id = 'mmkeepalive'
     const info = el('div', 'mm-ka-info')
-    info.append(el('span', `c-dot ${en ? 'ok' : 'warn'}`))
+    // 只有「跑过且一个都没成功、还有失败」才标红；12 好 1 坏这种不整条红。
+    const allBad = hasRun && okN === 0 && failN > 0
+    info.append(el('span', `c-dot ${!en || allBad ? 'warn' : 'ok'}`))
     info.append(el('span', 'mm-ka-label', en ? '保活已开启' : '保活已关闭'))
-    const lastTxt = k.lastAt ? `上次 ${fmtDate(k.lastAt)} · ${kaOutcome(k.lastOutcome)}` : '尚未保活'
+    // 上次：跑过就按账号计数显示「X 成功 / Y 失败」，没跑过就「尚未保活」，不再拿单个坏号代表整家。
+    let lastTxt
+    if (hasRun) {
+      const parts = [`${okN} 成功`]
+      if (failN > 0) parts.push(`${failN} 失败`)
+      if (restingN > 0) parts.push(`${restingN} 休息中`)
+      lastTxt = `上次 ${fmtDate(k.lastAt)} · ${parts.join(' / ')}`
+    } else {
+      lastTxt = '尚未保活'
+    }
     const nextTxt = k.nextAt ? `下次 ${fmtDate(k.nextAt)}` : '下次待排期'
     info.append(el('span', 'mm-ka-meta', `${lastTxt} · ${nextTxt}`))
-    if (en && (k.lastOutcome === 'failed' || k.lastOutcome === 'expired')) {
-      // 把上游真实原因带上：只有「未续上」四个字，用户不知道该重登还是该等。
-      // 快照可能是旧版本写的（未脱敏），所以页面这一侧再抹一遍敏感片段。
+    if (en && failN > 0) {
+      // 点名最近失败的账号（如 135****2796），需重登的明确写出来：用户才知道是去重登、还是等重试。
+      const who = String(k.lastFailedLabel || '').trim()
       const detail = redactSecrets(String(k.lastError || '')).replace(/\s+/g, ' ').trim()
-      info.append(el('span', 'mm-ka-warn', detail ? `上次未续上：${detail}` : '上次未续上，建议立即保活'))
+      const head = who ? `${who}${k.needsRelogin ? ' 需重登' : ''}` : (k.needsRelogin ? '有账号需重登' : '有账号未续上')
+      info.append(el('span', 'mm-ka-warn', detail ? `${head}：${detail}` : head))
     }
     bar.append(info)
     const acts = el('div', 'mm-ka-actions')
