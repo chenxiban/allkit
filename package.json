@@ -1,6 +1,6 @@
 {
   "name": "magpie-allkit",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Allkit · Magpie 账号保活与到期预警插件：给 WorkBuddy、MiniMax Code、Trae CN、Qoder CN 的登录态续期，一页看清谁快到期、今天消耗了多少、哪些账号需要处理。",
   "type": "module",
   "main": "./index.mjs",
