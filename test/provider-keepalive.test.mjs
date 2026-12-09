@@ -18,6 +18,7 @@ import {
   readKeepaliveState,
   writeKeepaliveState,
   keepaliveSummary,
+  providerNextDue,
   uaFor,
   DEFAULT_USER_AGENTS,
   DEFAULT_SETTINGS,
@@ -413,6 +414,33 @@ test('listKeepaliveAccounts 只挑受支持 provider，兼容 {accounts} 包装'
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('keepaliveSummary 计数化：12 好 1 坏不再整家染红，失败号可点名', () => {
+  const byAccount = {}
+  for (let i = 0; i < 12; i += 1) byAccount[`workbuddy#${i}`] = { provider: 'workbuddy', lastOutcome: 'ok', lastAttemptAt: 100 + i, attempts: 1, renewals: 0 }
+  byAccount['workbuddy#bad'] = { provider: 'workbuddy', accountId: '135****2796', lastOutcome: 'failed', lastAttemptAt: 999, attempts: 1, renewals: 0, lastError: 'refused this account (401)' }
+  const s = keepaliveSummary({ settings: { enabled: true }, byAccount })
+  assert.equal(s.byProvider.workbuddy.total, 13)
+  assert.equal(s.byProvider.workbuddy.ok, 12)
+  assert.equal(s.byProvider.workbuddy.failed, 1)
+  assert.equal(s.byProvider.workbuddy.lastFailedLabel, '135****2796')
+  // 最近一次是失败的死号，lastOutcome 兼容字段仍是 failed —— 但计数说明还有 12 个好的。
+  assert.equal(s.byProvider.workbuddy.lastOutcome, 'failed')
+})
+
+test('keepaliveSummary 未执行账号也预算 nextAt；providerNextDue 取最早', () => {
+  const now = 1_000_000_000_000
+  const accounts = [
+    { key: 'minimax-code#a', provider: 'minimax-code', expires: now + 2 * HOUR },
+    { key: 'minimax-code#b', provider: 'minimax-code', expires: now + 3 * HOUR },
+  ]
+  const budget = providerNextDue(accounts, { byAccount: {} }, { jitterSec: 0 }, now)
+  assert.equal(budget, now + 2 * HOUR - 11 * MIN) // 取更早那个，lead 10 + safety 1
+  const s = keepaliveSummary({ settings: { enabled: true }, byAccount: {} }, accounts)
+  assert.equal(s.byProvider['minimax-code'].total, 2) // 未执行过，但知道有 2 个号
+  assert.ok(s.byProvider['minimax-code'].nextAt > now)
+  assert.equal(s.byProvider['minimax-code'].lastAt, 0) // 没跑过，页面据此显示「尚未保活」
 })
 
 test('keepaliveTick 关闭时跳过', async () => {
