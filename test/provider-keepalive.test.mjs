@@ -84,20 +84,25 @@ test('isDue 依据状态里的 nextDueAt', () => {
 // ---- 2026-12-17 掉号事故的回归：WorkBuddy 的 refresh token 每天被轮换 ----
 // 事故经过：排期按「到期前 5 分钟」算，workbuddy 的 access 有 28 天，于是下一次
 // 保活被排到 28 天后；refresh token 静止不轮换，被上游吊销，12 个号一起掉。
-// 下面三条钉住修法：封顶 20 小时、历史远未来记录立刻到期、其它 provider 不受影响。
+// 下面三条钉住修法：封顶 25 小时、历史远未来记录立刻到期、其它 provider 不受影响。
+//
+// 为什么是 25 而不是 20 或 24：插件 ahead() 的条件是「剩余 ≤ 10 天」或「age ≥ 24 小时」。
+// 20 小时到达时两个都不满足，插件返回原令牌不续期，且下次排期再推 20 小时，永远追不上；
+// 24 小时整卡边界，抖动取负就会跳过。25 小时留 1 小时余量。
 
-test('nextDueAt workbuddy 封顶：到期再远也不超过 20 小时', () => {
+test('nextDueAt workbuddy 封顶：到期再远也不超过 25 小时，且已越过插件的 24 小时线', () => {
   const now = 1_000_000_000_000
-  // access 还剩 28 天，正常排期会落到 28 天后；封顶后必须在 20 小时内。
+  // access 还剩 28 天，正常排期会落到 28 天后；封顶后必须在 25 小时内。
   const acc = { key: 'workbuddy#a', provider: 'workbuddy', expires: now + 28 * 24 * HOUR }
   const due = nextDueAt(acc, { jitterSec: 0 }, now, now)
-  assert.equal(due, now + 20 * HOUR)
-  assert.ok(due < now + 24 * HOUR, '必须每天至少一次，不能跨天跳过')
+  assert.equal(due, now + 25 * HOUR)
+  assert.ok(due > now + 24 * HOUR, '必须越过插件 AGED_MS=24h 的线，否则那次请求不会真正续期')
+  assert.ok(due < now + 48 * HOUR, '仍要保证每天至少一次')
 })
 
 test('nextDueAt workbuddy 已临近到期：仍按正常提前量，不被封顶推后', () => {
   const now = 1_000_000_000_000
-  // 只剩 2 小时：正常排期是 2h-5min-1min，比 20 小时近，取更早的那个。
+  // 只剩 2 小时：正常排期是 2h-5min-1min，比 25 小时近，取更早的那个。
   const acc = { key: 'workbuddy#b', provider: 'workbuddy', expires: now + 2 * HOUR }
   const due = nextDueAt(acc, { jitterSec: 0 }, now, now)
   assert.equal(due, now + 2 * HOUR - 6 * MIN)
@@ -115,7 +120,7 @@ test('isDue 纠正历史排期：存着 28 天后的记录也立刻到期', () =
   const acc = { key: 'workbuddy#c', provider: 'workbuddy', expires: now + 20 * 24 * HOUR }
   // 旧版本留下的状态：上次尝试在 2 天前，下次却排到 27 天后。
   const state = { byAccount: { 'workbuddy#c': { lastAttemptAt: now - 2 * 24 * HOUR, nextDueAt: now + 27 * 24 * HOUR } } }
-  assert.equal(isDue(acc, state, {}, now), true, '距上次尝试已超过 20 小时，必须现在就跑')
+  assert.equal(isDue(acc, state, {}, now), true, '距上次尝试已超过 25 小时，必须现在就跑')
 })
 
 test('isDue 纠正历史排期：刚试过 1 小时不重复打', () => {
@@ -133,8 +138,8 @@ test('isDue 无 lastAttemptAt 的历史记录：按 now 收紧，立即到期', 
 })
 
 test('maxGapMsFor 只对每日轮换的 provider 生效', () => {
-  assert.equal(maxGapMsFor('workbuddy'), 20 * HOUR)
-  assert.equal(maxGapMsFor('workbuddy-ai'), 20 * HOUR)
+  assert.equal(maxGapMsFor('workbuddy'), 25 * HOUR)
+  assert.equal(maxGapMsFor('workbuddy-ai'), 25 * HOUR)
   assert.equal(maxGapMsFor('trae-cn'), 0)
   assert.equal(maxGapMsFor('qoder-cn'), 0)
   assert.equal(maxGapMsFor('unknown-provider'), 0)
