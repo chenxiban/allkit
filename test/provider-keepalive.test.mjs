@@ -26,6 +26,7 @@ import {
   keepaliveTick,
   authFingerprint,
   isRenewal,
+  maxGapMsFor,
 } from '../lib/provider-keepalive.mjs'
 const MIN = 60_000
 const HOUR = 3_600_000
@@ -78,6 +79,76 @@ test('isDue 依据状态里的 nextDueAt', () => {
   const acc = { key: 'k', provider: 'trae-cn', expires: now + HOUR }
   assert.equal(isDue(acc, { byAccount: { k: { nextDueAt: now - 1 } } }, {}, now), true)
   assert.equal(isDue(acc, { byAccount: { k: { nextDueAt: now + MIN } } }, {}, now), false)
+})
+
+// ---- 2026-12-17 掉号事故的回归：WorkBuddy 的 refresh token 每天被轮换 ----
+// 事故经过：排期按「到期前 5 分钟」算，workbuddy 的 access 有 28 天，于是下一次
+// 保活被排到 28 天后；refresh token 静止不轮换，被上游吊销，12 个号一起掉。
+// 下面三条钉住修法：封顶 20 小时、历史远未来记录立刻到期、其它 provider 不受影响。
+
+test('nextDueAt workbuddy 封顶：到期再远也不超过 20 小时', () => {
+  const now = 1_000_000_000_000
+  // access 还剩 28 天，正常排期会落到 28 天后；封顶后必须在 20 小时内。
+  const acc = { key: 'workbuddy#a', provider: 'workbuddy', expires: now + 28 * 24 * HOUR }
+  const due = nextDueAt(acc, { jitterSec: 0 }, now, now)
+  assert.equal(due, now + 20 * HOUR)
+  assert.ok(due < now + 24 * HOUR, '必须每天至少一次，不能跨天跳过')
+})
+
+test('nextDueAt workbuddy 已临近到期：仍按正常提前量，不被封顶推后', () => {
+  const now = 1_000_000_000_000
+  // 只剩 2 小时：正常排期是 2h-5min-1min，比 20 小时近，取更早的那个。
+  const acc = { key: 'workbuddy#b', provider: 'workbuddy', expires: now + 2 * HOUR }
+  const due = nextDueAt(acc, { jitterSec: 0 }, now, now)
+  assert.equal(due, now + 2 * HOUR - 6 * MIN)
+})
+
+test('nextDueAt 其它 provider 不受封顶影响', () => {
+  const now = 1_000_000_000_000
+  const acc = { key: 'trae-cn#a', provider: 'trae-cn', expires: now + 28 * 24 * HOUR }
+  const due = nextDueAt(acc, { jitterSec: 0 }, now, now)
+  assert.equal(due, now + 28 * 24 * HOUR - 11 * MIN, 'trae 没有每日轮换，不该被夹逼')
+})
+
+test('isDue 纠正历史排期：存着 28 天后的记录也立刻到期', () => {
+  const now = 1_000_000_000_000
+  const acc = { key: 'workbuddy#c', provider: 'workbuddy', expires: now + 20 * 24 * HOUR }
+  // 旧版本留下的状态：上次尝试在 2 天前，下次却排到 27 天后。
+  const state = { byAccount: { 'workbuddy#c': { lastAttemptAt: now - 2 * 24 * HOUR, nextDueAt: now + 27 * 24 * HOUR } } }
+  assert.equal(isDue(acc, state, {}, now), true, '距上次尝试已超过 20 小时，必须现在就跑')
+})
+
+test('isDue 纠正历史排期：刚试过 1 小时不重复打', () => {
+  const now = 1_000_000_000_000
+  const acc = { key: 'workbuddy#d', provider: 'workbuddy', expires: now + 20 * 24 * HOUR }
+  const state = { byAccount: { 'workbuddy#d': { lastAttemptAt: now - HOUR, nextDueAt: now + 27 * 24 * HOUR } } }
+  assert.equal(isDue(acc, state, {}, now), false, '刚试过就别再打，避免 30 分钟巡检变成死循环')
+})
+
+test('isDue 无 lastAttemptAt 的历史记录：按 now 收紧，立即到期', () => {
+  const now = 1_000_000_000_000
+  const acc = { key: 'workbuddy#e', provider: 'workbuddy', expires: now + 20 * 24 * HOUR }
+  const state = { byAccount: { 'workbuddy#e': { nextDueAt: now + 27 * 24 * HOUR } } }
+  assert.equal(isDue(acc, state, {}, now), true)
+})
+
+test('maxGapMsFor 只对每日轮换的 provider 生效', () => {
+  assert.equal(maxGapMsFor('workbuddy'), 20 * HOUR)
+  assert.equal(maxGapMsFor('workbuddy-ai'), 20 * HOUR)
+  assert.equal(maxGapMsFor('trae-cn'), 0)
+  assert.equal(maxGapMsFor('qoder-cn'), 0)
+  assert.equal(maxGapMsFor('unknown-provider'), 0)
+})
+
+test('设置迁移：旧默认 maxPerCycle=3 提到 20，用户自改的值不动', () => {
+  const now = 1_000_000_000_000
+  // 12 个账号，旧默认 3 个一轮 → 只发 3 条
+  const accounts = Array.from({ length: 12 }, (_, i) => ({ key: `workbuddy#${i}`, provider: 'workbuddy', expires: now + 20 * 24 * HOUR }))
+  const state = { byAccount: {} }
+  for (const a of accounts) state.byAccount[a.key] = { lastAttemptAt: now - 2 * 24 * HOUR, nextDueAt: now - 1 }
+  assert.equal(planDue(accounts, state, { maxPerCycle: 3 }, now).length, 3)
+  assert.equal(planDue(accounts, state, { maxPerCycle: 20 }, now).length, 12)
+  assert.equal(planDue(accounts, state, DEFAULT_SETTINGS, now).length, 12, '新默认应一轮走完 12 个')
 })
 
 test('planDue 按紧急度排序并受 maxPerCycle 限制', () => {

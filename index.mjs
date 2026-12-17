@@ -72,6 +72,32 @@ const TICK_GAP_MS = 5 * 60_000
 let lastTickAt = 0
 let ticking = false
 
+// 常驻定时器：服务器 24 小时开着，插件就该自己按点跑，不能指望「有人用网关」。
+//
+// 为什么必须有它：magpie 只在两种时机调插件——宿主加载时、以及每次 chat 请求的
+// chat.headers 钩子。没人在用网关（夜里、周末）时这两个时机都不发生，保活等于停摆。
+// 2026-12-17 线上 12 个 WorkBuddy 号集体掉号，一半原因就是这里：
+// 保活排期被算到 28 天后，而唯一的驱动源还是「有人发请求」。
+//
+// 用 setInterval + unref：宿主进程仍可正常退出（magpie 关 stdin 时不该被这个
+// 定时器吊住），但只要宿主活着，它就每 KEEPALIVE_SWEEP_MS 醒一次。
+const KEEPALIVE_SWEEP_MS = 30 * 60_000
+let sweepTimer = null
+
+// 起一次常驻巡检：走 tickLater，和 chat 请求用同一条链路（签到 → 旅行 → 保活）。
+// 三个 tick 各自读自己的状态文件去重，重复调用不会重复签到，所以这里不需要额外判断。
+// 顺带修掉同一类毛病：autoCheckin / autoTravel 原来也只靠请求驱动，
+// 服务器空转时签到同样不会自己跑。
+function startSweeper(options) {
+  if (sweepTimer) return
+  sweepTimer = setInterval(() => {
+    tickLater(options, 'sweep')
+  }, KEEPALIVE_SWEEP_MS)
+  // unref 让定时器不阻塞进程退出；Bun/Node 都支持。
+  sweepTimer.unref?.()
+  log(`sweeper: every ${Math.round(KEEPALIVE_SWEEP_MS / 60000)} min (checkin/travel/keepalive)`)
+}
+
 // 保活一步：读账号 → 到点/手动 → 发 1-token 请求续期。失败只记日志不抛。
 async function keepaliveStep(options) {
   try {
@@ -175,6 +201,8 @@ export const WorkBuddyKit = async (input, options) => {
     } catch (e) { log('provider export failed:', e?.message ?? e) }
     // 保活：加载时先看一眼（含用户从页面点的「立即保活」），之后在 chat 请求时顺带按 5 分钟节流。
     await keepaliveStep(opts)
+    // 起常驻巡检：没人用网关时也按点跑（服务器 24 小时开着，不该等人来触发）。
+    startSweeper(opts)
     await refreshPage(opts)
   }
   if (process.env.ALLKIT_LOAD_SYNC === '1') await backgroundInit()
