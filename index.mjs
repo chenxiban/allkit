@@ -113,11 +113,20 @@ async function keepaliveStep(options) {
   }
 }
 
+// 三种情况要能分开：真的跑了、被 5 分钟节流拦了、上一轮还没结束。
+// 都不打日志的话，运维在日志里只能看到「什么都没发生」，分不清是巡检没跑还是跑了没事做。
 function tickLater(options, why) {
-  if (ticking) return
+  if (ticking) {
+    if (why === 'sweep') log('sweeper: skipped, previous tick still running')
+    return
+  }
   const now = Date.now()
-  if (now - lastTickAt < TICK_GAP_MS) return
+  if (now - lastTickAt < TICK_GAP_MS) {
+    if (why === 'sweep') log(`sweeper: skipped, throttled ${Math.round((now - lastTickAt) / 1000)}s since last tick`)
+    return
+  }
   lastTickAt = now
+  if (why === 'sweep') log('sweeper: tick')
   ticking = true
   Promise.resolve()
     .then(() => checkinTick(options, why))
