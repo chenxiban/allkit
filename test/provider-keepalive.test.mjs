@@ -565,3 +565,30 @@ test('keepaliveTick 手动触发只发选中 provider，且同一 at 不重复',
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// ---- 回归：从未尝试过且登录态已过期的账号必须立刻保活 ----
+// 事故：nextDueAt 对已过期账号返回 now + retryMs（永远在未来），而 effectiveDue 对
+// 无状态记录的账号每轮都用当前时间重算，导致过期号永远排不进 planDue，
+// 得不到第一次保活（实测：过期 trae 号装后 30 分钟仍零尝试、byAccount 一直为空）。
+test('isDue 无记录且已过期：立刻到期', () => {
+  const now = 1_000_000_000_000
+  const acc = { key: 'trae-cn#x', provider: 'trae-cn', expires: now - 60_000 }
+  assert.equal(isDue(acc, { byAccount: {} }, {}, now), true, '登录态已过期，这一轮就该发')
+})
+
+test('planDue 无记录且已过期的账号会被选中', () => {
+  const now = 1_000_000_000_000
+  const accounts = [
+    { key: 'trae-cn#x', provider: 'trae-cn', expires: now - 60_000 },
+    { key: 'trae-cn#y', provider: 'trae-cn', expires: now + 30 * HOUR },
+  ]
+  const plan = planDue(accounts, { byAccount: {} }, { jitterSec: 0 }, now)
+  assert.equal(plan.length, 1)
+  assert.equal(plan[0].account.key, 'trae-cn#x')
+})
+
+test('无记录且未过期的账号维持原排期，不提前打', () => {
+  const now = 1_000_000_000_000
+  const acc = { key: 'trae-cn#y', provider: 'trae-cn', expires: now + 30 * HOUR }
+  assert.equal(isDue(acc, { byAccount: {} }, { jitterSec: 0 }, now), false)
+})
