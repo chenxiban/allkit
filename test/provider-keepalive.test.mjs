@@ -137,6 +137,18 @@ test('isDue 无 lastAttemptAt 的历史记录：按 now 收紧，立即到期', 
   assert.equal(isDue(acc, state, {}, now), true)
 })
 
+test('isDue 从未尝试过的已过期账号：立即到期，不能被 retry 间隔无限顺延', () => {
+  const now = 1_000_000_000_000
+  const expired = { key: 'trae-cn#x', provider: 'trae-cn', expires: now - HOUR }
+  // nextDueAt 对已过点的 target 返回 now+retryMs，巡检每轮重算都晚于 now，
+  // 已过期账号会永远排不进 planDue。修复后应直接判到期。
+  assert.equal(isDue(expired, { byAccount: {} }, {}, now), true)
+  assert.equal(planDue([expired], { byAccount: {} }, DEFAULT_SETTINGS, now).length, 1)
+  // 反例：未过期、从未尝试的账号不能被误判为立即到期。
+  const fresh = { key: 'workbuddy#f', provider: 'workbuddy', expires: now + 20 * 24 * HOUR }
+  assert.equal(isDue(fresh, { byAccount: {} }, {}, now), false)
+})
+
 test('maxGapMsFor 只对每日轮换的 provider 生效', () => {
   assert.equal(maxGapMsFor('workbuddy'), 25 * HOUR)
   assert.equal(maxGapMsFor('workbuddy-ai'), 25 * HOUR)
