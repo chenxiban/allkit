@@ -23,6 +23,7 @@ import {
   DEFAULT_USER_AGENTS,
   DEFAULT_SETTINGS,
   listKeepaliveAccounts,
+  providerFamily,
   keepaliveTick,
   authFingerprint,
   isRenewal,
@@ -490,6 +491,42 @@ test('listKeepaliveAccounts 只挑受支持 provider，兼容 {accounts} 包装'
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('providerFamily 去掉区域后缀，同一家不同写法归一', () => {
+  assert.equal(providerFamily('qoder-cn'), 'qoder')
+  assert.equal(providerFamily('qoder'), 'qoder')
+  assert.equal(providerFamily('codebuddy-cn'), 'codebuddy')
+  assert.equal(providerFamily('trae-global'), 'trae')
+  assert.equal(providerFamily('trae-cn'), 'trae')
+  assert.equal(providerFamily('minimax-code'), 'minimax-code')
+})
+
+test('listKeepaliveAccounts 认同一家的另一种 id 写法，不再静默漏号', () => {
+  const { dir } = tmpFile()
+  const authFile = join(dir, 'plugin-auth.json')
+  writeFileSync(authFile, JSON.stringify({ accounts: {
+    qoder: { auth: { accountId: 'q1', expires: 1000 } },
+    'qoder#b': { auth: { uid: 'q2', expires: 2000 } },
+    'codebuddy#c': { auth: { accountId: 'c1', expires: 3000 } },
+    unknownp: { auth: { accountId: 'x' } },
+  } }))
+  try {
+    const list = listKeepaliveAccounts(authFile)
+    assert.deepEqual(list.map((a) => a.key).sort(), ['codebuddy#c', 'qoder', 'qoder#b'])
+    // provider 必须保留账号真实的 id，网关按它路由，不能换成内置表里的写法。
+    assert.deepEqual([...new Set(list.map((a) => a.provider))].sort(), ['codebuddy', 'qoder'])
+    // 账号记在 codebuddy（无后缀）时，仍按同一家的 25 小时上限排，不能退化成不设上限。
+    assert.equal(maxGapMsFor('codebuddy'), 25 * HOUR)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('pickModel 借用同一家首选模型时换成账号真实 provider 前缀', async () => {
+  const fetchImpl = async () => { throw new Error('should not be called') }
+  assert.equal(await pickModel('qoder', {}, 'http://x', fetchImpl), 'qoder/qfmodel')
+  assert.equal(await pickModel('qoder-cn', {}, 'http://x', fetchImpl), 'qoder-cn/qfmodel')
 })
 
 test('keepaliveSummary 计数化：12 好 1 坏不再整家染红，失败号可点名', () => {
