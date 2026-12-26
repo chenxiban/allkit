@@ -192,6 +192,22 @@ test('pickModel 首选不在已勾选列表时，退回同 provider 第一个已
   assert.equal(await pickModel('trae-cn', {}, 'http://x', async () => { throw new Error('conn refused') }), 'trae-cn/glm-5.3-flash')
 })
 
+test('pickModel 跳过 __none__/__paused__ 哨兵，该家无已勾型号时返回空', async () => {
+  // 某家被整家摘勾后，网关 /v1/models 只留 trae-cn/__none__ 一条哨兵。
+  // 拿哨兵去探会被网关回「not one of the models ticked」，白白刷失败还误标需重登。
+  const fetchSentinel = async () => ({ ok: true, json: async () => ({ data: [{ id: 'trae-cn/__none__' }, { id: 'trae-cn/__paused__' }] }) })
+  assert.equal(await pickModel('trae-cn', {}, 'http://x', fetchSentinel), '')
+  // 有已勾型号时哨兵不参与选择。
+  const fetchMixed = async () => ({ ok: true, json: async () => ({ data: [{ id: 'trae-cn/__none__' }, { id: 'trae-cn/glm-4.6' }] }) })
+  assert.equal(await pickModel('trae-cn', {}, 'http://x', fetchMixed), 'trae-cn/glm-4.6')
+})
+
+test('probeOnce 「型号未勾选」记 skipped 而不是 failed', async () => {
+  const resp = { ok: false, status: 400, text: async () => '{"error":{"message":"model trae-cn/glm-5.3-flash is not one of the models ticked for Trae CN in magpie"}}' }
+  const r = await probeOnce({ base: 'http://x', model: 'trae-cn/glm-5.3-flash', fetchImpl: async () => resp })
+  assert.equal(r.outcome, 'skipped')
+})
+
 test('probeOnce 无模型直接 skipped', async () => {
   const r = await probeOnce({ base: 'http://x', model: '' })
   assert.equal(r.outcome, 'skipped')
