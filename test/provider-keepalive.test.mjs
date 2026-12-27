@@ -592,3 +592,13 @@ test('无记录且未过期的账号维持原排期，不提前打', () => {
   const acc = { key: 'trae-cn#y', provider: 'trae-cn', expires: now + 30 * HOUR }
   assert.equal(isDue(acc, { byAccount: {} }, { jitterSec: 0 }, now), false)
 })
+
+test('无记录但已进入保活提前量窗（尚未过期）的账号也立刻到期，不被 retryMs 无限推迟', () => {
+  const now = 1_000_000_000_000
+  // expires 在 5 分钟后，小于默认 lead(10m)+safety(1m)=11m，target 已落在过去
+  const acc = { key: 'minimax-code#near', provider: 'minimax-code', expires: now + 5 * 60_000 }
+  assert.equal(isDue(acc, { byAccount: {} }, { jitterSec: 0 }, now), true)
+  const plan = planDue([acc], { byAccount: {} }, { jitterSec: 0 }, now)
+  assert.equal(plan.length, 1)
+  assert.equal(plan[0].account.key, 'minimax-code#near')
+})
