@@ -300,6 +300,7 @@ test('authFingerprint 只取令牌指纹，读不到返回 null', () => {
     assert.equal(fp.access, 'acc1')
     assert.equal(fp.refresh, 'ref1')
     assert.equal(fp.expires, 1000)
+    assert.equal(fp.refreshExpiresAt, 0)
     assert.equal(authFingerprint(authFile, 'nope'), null)
     assert.equal(authFingerprint(join(dir, 'missing.json'), 'qoder-cn'), null)
   } finally {
@@ -316,6 +317,13 @@ test('isRenewal：令牌内容变了或到期被推后都算续上', () => {
   assert.equal(isRenewal(base, { ...base, expires: 500 }), false)
   assert.equal(isRenewal(null, base), false)
   assert.equal(isRenewal(base, null), false)
+})
+
+test('isRenewal：access 不变、只有 refresh 到期被推后也算续上', () => {
+  const base = { access: 'a', refresh: 'r', expires: 1000, refreshExpiresAt: 5000 }
+  assert.equal(isRenewal(base, { ...base }), false)
+  assert.equal(isRenewal(base, { ...base, refreshExpiresAt: 9000 }), true)
+  assert.equal(isRenewal(base, { ...base, refreshExpiresAt: 1000 }), false)
 })
 
 test('runOnce 无响应头但 store 里令牌换了：仍记 renewed，并按新到期排下一轮', async () => {
@@ -342,6 +350,36 @@ test('runOnce 无响应头但 store 里令牌换了：仍记 renewed，并按新
     assert.equal(reloaded.byAccount['qoder-cn'].lastOutcome, 'renewed')
     // 下一轮按新到期（30 天后）排，而不是旧到期（2 分钟后）——否则会每 5 分钟重复续期
     assert.ok(reloaded.byAccount['qoder-cn'].nextDueAt > now + 20 * 24 * 3600_000)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('runOnce：access 不变、只有 refresh 到期被推后也算续上，且下一轮按新的 refresh 到期排', async () => {
+  const { dir, file } = tmpFile()
+  const authFile = join(dir, 'plugin-auth.json')
+  const now = 1_000_000_000_000
+  const oldRefreshExp = now + 2 * MIN
+  const newRefreshExp = now + 40 * 24 * 3600_000
+  const accessExp = now + 30 * 24 * 3600_000
+  writeFileSync(authFile, JSON.stringify({ accounts: { k: { auth: { access: 'acc', refresh: 'ref', expires: accessExp, refreshExpiresAt: oldRefreshExp } } } }))
+  try {
+    const accounts = [{ key: 'k', provider: 'trae-cn', accountId: 'a', expires: accessExp, refreshExpiresAt: oldRefreshExp }]
+    const state = { settings: { enabled: true, jitterSec: 0 }, byAccount: { k: { nextDueAt: now - 1 } }, events: [] }
+    // 只有 refresh 的到期被推后，access 与 refresh 内容都没变
+    const fetchStub = async () => {
+      writeFileSync(authFile, JSON.stringify({ accounts: { k: { auth: { access: 'acc', refresh: 'ref', expires: accessExp, refreshExpiresAt: newRefreshExp } } } }))
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{}' }
+    }
+    const r = await runOnce({
+      accounts, settings: { enabled: true, jitterSec: 0 }, state, now,
+      fetchImpl: fetchStub, modelFor: () => 'trae-cn/glm-5.3-flash', base: 'http://x', file, authFile,
+    })
+    assert.equal(r.renewed, 1)
+    assert.equal(r.attempted[0].outcome, 'renewed')
+    const reloaded = readKeepaliveState(file)
+    // 下一轮按新的 refresh 到期（30 天后）排，而不是旧 refresh 到期（2 分钟后）
+    assert.ok(reloaded.byAccount.k.nextDueAt > now + 20 * 24 * 3600_000)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
