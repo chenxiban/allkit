@@ -49,10 +49,10 @@
     if (!Number.isFinite(n) || n <= 0) return null
     return Math.ceil((n - Date.now()) / 864e5)
   }
-  // 掉线时间（第一次看见 lapsed 的毫秒）→ "YYYY-MM-DD HH:MM:SS"
+  // 掉线时刻 → "YYYY-MM-DD HH:MM:SS"（厂商拒绝的那一刻；拿不到就显示「时间未知」）
   const fmtDateTime = (ms) => {
     const n = Number(ms)
-    if (!Number.isFinite(n) || n <= 0) return ''
+    if (!Number.isFinite(n) || n <= 0) return '时间未知'
     const d = new Date(n)
     const p = (x) => String(x).padStart(2, '0')
     return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
@@ -296,14 +296,18 @@
     who.append(names)
     top.append(who)
     const flags = el('div', 'flags')
-    const st = statusOf(a)
-    flags.append(el('span', `pill ${st[1]}`, st[0]))
+    if (a.lapsed) flags.append(el('span', 'pill warn', '需重新登录'))
+    else {
+      const st = statusOf(a)
+      flags.append(el('span', `pill ${st[1]}`, st[0]))
+    }
     if (a.plan) flags.append(el('span', 'pill', a.plan))
     top.append(flags)
     card.append(top)
     const rem = el('div', 'mm-rem')
-    rem.append(el('strong', null, fmtNum(a.remaining)))
-    rem.append(el('span', null, `剩余 / 共 ${fmtNum(a.limit)}`))
+    // 掉线账号的余额是掉线前读到的旧数，不能再当现状显示。
+    rem.append(el('strong', null, a.lapsed ? '—' : fmtNum(a.remaining)))
+    rem.append(el('span', null, a.lapsed ? `需重新登录 · ${fmtDateTime(a.lapsedAt)}` : `剩余 / 共 ${fmtNum(a.limit)}`))
     card.append(rem)
     card.append(detailBlock(a))
     return card
@@ -324,7 +328,8 @@
     who.append(names)
     const bal = el('div', 'c-bal')
     const balTop = el('div', 'c-bal-top')
-    balTop.append(el('strong', null, fmtNum(a.remaining)), el('span', 'c-bal-sub', `/ ${fmtNum(a.limit)}`))
+    // 掉线账号的余额是掉线前读到的旧数，不再当现状显示。
+    balTop.append(el('strong', null, a.lapsed ? '—' : fmtNum(a.remaining)), el('span', 'c-bal-sub', a.lapsed ? '需重新登录' : `/ ${fmtNum(a.limit)}`))
     const meter = el('div', 'c-bal-meter')
     const fill = el('span')
     const pct = a.limit > 0 ? Math.max(2, Math.min(100, (a.remaining / a.limit) * 100)) : 2

@@ -2,6 +2,17 @@
 
 > 以下 v0.5.x 及更早为上游 wbkit 的历史记录；Allkit 自 0.1.1 起独立编号。
 
+## v0.1.7
+
+**掉线时间给真实的那个，摘要带时间列，切区域页签不再串到 WorkBuddy**
+
+- 修：掉线时间显示的是「Allkit 第一次看见它掉线」的时刻，不是厂商拒绝的那一刻。WorkBuddy 社区插件把被拒的登录记在自己的状态文件里（`sites.workbuddy.invalid`，键是 sha256("sign-in\n"+uid+"\n"+enterpriseId)，值里带 `at`），现在按同一口径对号，优先用厂商拒绝的时刻；拿不到才退回「第一次看见」
+- 修：WorkBuddy / WorkBuddy AI 的掉线账号没接 `logins.json` 的 lapsed，只有保活探针那条路径知道它坏了。现在三家（workbuddy / workbuddy-ai / minimax-code / trae-cn / qoder-cn）统一读同一份标记，掉线时间一致
+- 修：切「全部 / 国内版 / 国际版」时，页面无条件重画 WorkBuddy 的账号列表，把当前 provider 的列表覆盖掉了，切到别的 provider 再切区域页签就串台。现在只有正在看 WorkBuddy 时才重画它的三块
+- 修：摘要里的异常条目不显示时间，且原因文字被截断到 80 字（时间放不进 reason）。现在时间单独一列，`YYYY-MM-DD HH:MM:SS`
+- 修：供应商里没启用的账号（`logins.json` 的 `on` 键缺失 = on=false）也列在页面里、还算进「可用」和异常数。现在这类账号不列、不算异常
+- 改：掉线账号不再显示掉线前的旧余额（显示 `—`），卡片标「需重新登录」、紧凑行的登录态点提示写明掉线时刻
+
 ## v0.1.6
 
 **掉线账号显示「需重新登录」，不再算可用**

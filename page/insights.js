@@ -35,6 +35,14 @@
     return n
   }
   const num = (n) => (n == null ? '—' : Number(n).toLocaleString('zh-CN', { maximumFractionDigits: 2 }))
+  // 时刻：完整到秒的 "YYYY-MM-DD HH:MM:SS"（本地时区）。
+  const fmtStamp = (ms) => {
+    const n = Number(ms)
+    if (!Number.isFinite(n) || n <= 0) return ''
+    const d = new Date(n)
+    const p = (x) => String(x).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  }
   const svg = (tag, attrs) => {
     const n = document.createElementNS(SVG_NS, tag)
     for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, String(v))
@@ -67,8 +75,10 @@
     host.append(line)
 
     const rows = []
-    for (const it of health.items ?? []) rows.push({ name: it.label || it.key, reason: it.reason })
-    for (const a of alerts ?? []) rows.push({ name: a.label || a.key, reason: a.text })
+    // 异常条目带时间：掉线（厂商拒绝的那一刻）、保活失败（最后一次探测）。
+    // 时间单独一列，不塞进 reason —— reason 会被截断到 80 字。
+    for (const it of health.items ?? []) rows.push({ name: it.label || it.key, reason: it.reason, at: it.at })
+    for (const a of alerts ?? []) rows.push({ name: a.label || a.key, reason: a.text, at: a.at })
     // reminders 与 alerts 同源同阈值，登录/积分类条目完全重复；
     // 只有 alerts 里没有的「需本人完成」人工任务值得单列。reminders 是 WorkBuddy 专属，
     // 且没有区域字段，只在整个 WorkBuddy tab（全部区域）时并入，别的 provider/区域不串。
@@ -82,6 +92,8 @@
       for (const r of rows.slice(0, 6)) {
         const item = el('div', 'digest-item')
         item.append(el('span', 'digest-item-name', r.name), el('span', 'digest-item-reason', r.reason))
+        // 有时刻就单列一列时间（"YYYY-MM-DD HH:MM:SS"），没有就不占位。
+        if (r.at) item.append(el('span', 'digest-item-at', fmtStamp(r.at)))
         list.append(item)
       }
       host.append(list)

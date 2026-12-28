@@ -53,6 +53,15 @@
   min-width: 0;
 }
 
+/* 异常发生的时间：靠右一列，不挤掉原因文字 */
+.digest-item-at {
+  color: var(--muted);
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
 /* 账号数旁边的红点 */
 .health-dot {
   display: inline-flex;

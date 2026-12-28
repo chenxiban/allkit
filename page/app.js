@@ -22,6 +22,14 @@ const md = (ms) => {
   return `${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 const num = (n) => (n == null ? '—' : Number(n).toLocaleString('zh-CN', { maximumFractionDigits: 2 }))
+// 掉线时刻：完整到秒的 "YYYY-MM-DD HH:MM:SS"（本地时区）。
+const fmtStamp = (ms) => {
+  const n = Number(ms)
+  if (!Number.isFinite(n) || n <= 0) return '时间未知'
+  const d = new Date(n)
+  const p = (x) => String(x).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
 const tone = (ms) => {
   const d = days(ms)
   if (d == null) return ''
@@ -140,8 +148,13 @@ function paintTabs() {
       // 通知 providers.js：区域页签是跨 provider 的，切了要重画 provider 账号列表
       UI.setTab(t.id)
       paintTabs()
-      paintOverview()
-      paintAccounts()
+      // 只有 WorkBuddy 在看时才重画 WorkBuddy 的三块。当前看的是别的 provider 时，
+      // 这里无条件 paintAccounts 会把 provider 的账号列表覆盖成 WorkBuddy 的
+      // （provider.js 那边会再画回来，但中间会闪出错误的账号，标题也跟着串）。
+      if (UI.provider === 'workbuddy') {
+        paintOverview()
+        paintAccounts()
+      }
       magpie.options.get().then((o) => magpie.options.set({ ...o, tab })).catch(() => {})
     }
     host.append(b)
@@ -275,24 +288,34 @@ function accountCard(a) {
   names.append(el('span', 'sub', [a.regionLabel, a.domain].filter(Boolean).join(' · ')))
   who.append(names)
   const flags = el('div', 'flags')
-  flags.append(el('span', `pill ${a.error || a.health === 'error' ? 'warn' : a.health === 'ok' ? 'ok' : 'warn'}`, a.error ? '登录异常' : a.health === 'ok' ? '可用' : a.healthNote || '待实测'))
+  const lapsed = Boolean(a.lapsed)
+  flags.append(el('span', `pill ${a.error || a.health === 'error' || lapsed ? 'warn' : a.health === 'ok' ? 'ok' : 'warn'}`, lapsed ? '需重新登录' : a.error ? '登录异常' : a.health === 'ok' ? '可用' : a.healthNote || '待实测'))
   head.append(who, flags)
 
   const hero = el('div', 'balance')
-  hero.append(el('span', 'balance-v', a.error ? '—' : num(a.balance)))
+  // 掉线的账号：余额是掉线前读到的旧数，不能再当现状显示。
+  const dead = Boolean(a.error || a.lapsed)
+  hero.append(el('span', 'balance-v', dead ? '—' : num(a.balance)))
   const packs = a.packagesTotal ?? a.packages?.length ?? 0
-  hero.append(el('span', 'balance-k', a.error ? a.error : `${packs} 个积分包`))
+  hero.append(el('span', 'balance-k', a.error ? a.error : lapsed ? '需重新登录' : `${packs} 个积分包`))
   if (a.fetchedAt) hero.append(el('span', 'balance-at', `更新 ${md(a.fetchedAt)}`))
 
   const packList = el('div', 'pkgs')
   if (a.error) packList.append(el('p', 'muted', a.error))
+  else if (lapsed) packList.append(el('p', 'muted', `登录已失效，需重新登录（${fmtStamp(a.lapsedAt)}）`))
   else if (!packs) packList.append(el('p', 'muted', '没有可用的积分包'))
   else for (const p of a.packages.slice(0, 5)) packList.append(packageRow(p))
 
   const tokenLine = el('div', 'token-line')
   const d = days(a.expiresAt)
-  tokenLine.append(el('span', null, `登录态 ${md(a.expiresAt)}`))
-  if (d != null) tokenLine.append(el('span', `pill ${d <= 7 ? 'warn' : ''}`, `${d} 天`))
+  // 掉线（magpie 已标「需重新登录」）：报掉线时刻，不再报「登录态还有 N 天」。
+  if (lapsed) {
+    tokenLine.append(el('span', 'pill warn', '需重新登录'))
+    tokenLine.append(el('span', null, fmtStamp(a.lapsedAt)))
+  } else {
+    tokenLine.append(el('span', null, `登录态 ${md(a.expiresAt)}`))
+    if (d != null) tokenLine.append(el('span', `pill ${d <= 7 ? 'warn' : ''}`, `${d} 天`))
+  }
 
   const acts = el('div', 'card-actions')
   for (const action of ['checkin', 'travel', 'growth']) {
@@ -341,7 +364,10 @@ function compactRow(a, initialOpen = false) {
   who.append(el('span', 'avatar sm', String(a.label || '?').slice(0, 1)))
   const names = el('div', 'c-names')
   names.append(el('strong', null, a.label))
-  const sub = el('span', 'sub', [a.regionLabel, days(a.expiresAt) != null ? `登录态 ${days(a.expiresAt)} 天` : a.domain].filter(Boolean).join(' · '))
+  // 掉线的账号报掉线时刻，不报「登录态 N 天」。
+  const sub = el('span', 'sub', a.lapsed
+    ? [a.regionLabel, `需重新登录 · ${fmtStamp(a.lapsedAt)}`].filter(Boolean).join(' · ')
+    : [a.regionLabel, days(a.expiresAt) != null ? `登录态 ${days(a.expiresAt)} 天` : a.domain].filter(Boolean).join(' · '))
   names.append(sub)
   // 置顶的账号在紧凑行里给个标记，省得翻到列表顶部才知道它被钉住了
   if (pinned.includes(a.key || a.uid)) names.append(el('span', 'c-pin', '置顶'))
@@ -349,9 +375,9 @@ function compactRow(a, initialOpen = false) {
 
   // 折叠态：余额 + 剩余/总量进度条（展开后不再重复显示）
   const bal = el('div', 'c-bal')
-  const balNum = el('strong', null, a.error ? '—' : num(a.balance))
+  const balNum = el('strong', null, a.error || a.lapsed ? '—' : num(a.balance))
   const sizeNum = Number(a.size) || 0
-  const balSub = el('span', 'c-bal-sub', sizeNum > 0 ? `/ ${num(sizeNum)}` : `· ${a.packagesTotal ?? 0} 包`)
+  const balSub = el('span', 'c-bal-sub', a.lapsed ? '需重新登录' : sizeNum > 0 ? `/ ${num(sizeNum)}` : `· ${a.packagesTotal ?? 0} 包`)
   const balMeter = el('div', 'c-bal-meter')
   const balFill = el('span')
   const balN = Number(a.balance) || 0
@@ -375,7 +401,7 @@ function compactRow(a, initialOpen = false) {
   // 四个状态点：健康 / 签到 / 成长 / 旅行；绿=正常或已完成，橙=需注意，灰=未开始/未知
   const dots = el('div', 'c-dots')
   const addDot = (cls, title) => { const d = el('span', `c-dot ${cls}`); d.title = title; d.dataset.tip = title; dots.append(d) }
-  addDot(a.error || a.health === 'error' ? 'warn' : a.health === 'ok' ? 'ok' : 'warn', a.error ? '登录异常' : a.health === 'ok' ? '可用' : a.healthNote || '待实测')
+  addDot(a.error || a.lapsed || a.health === 'error' ? 'warn' : a.health === 'ok' ? 'ok' : 'warn', a.lapsed ? `需重新登录 · ${fmtStamp(a.lapsedAt)}` : a.error ? '登录异常' : a.health === 'ok' ? '可用' : a.healthNote || '待实测')
   const signed = checkedToday(a)
   addDot(signed ? 'ok' : '', signed ? '已签到' : '未签到')
   const gs = growthState(a)
