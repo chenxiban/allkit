@@ -49,6 +49,14 @@
     if (!Number.isFinite(n) || n <= 0) return null
     return Math.ceil((n - Date.now()) / 864e5)
   }
+  // 掉线时间（第一次看见 lapsed 的毫秒）→ "YYYY-MM-DD HH:MM:SS"
+  const fmtDateTime = (ms) => {
+    const n = Number(ms)
+    if (!Number.isFinite(n) || n <= 0) return ''
+    const d = new Date(n)
+    const p = (x) => String(x).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  }
   const OUT = { claimed: ['已签到', 'ok'], done: ['今天已签过', 'ok'], ineligible: ['无资格', 'warn'], inactive: ['未开启', 'warn'], failed: ['失败', 'bad'] }
   // 保活结果的中文标签（后端给的是 renewed/kept/...，页面只做展示映射）。
   const KA_OUT = { ok: '成功（已保活）', renewed: '已续期', kept: '无需续期', resting: '账号休息中', failed: '失败', expired: '已过期', skipped: '跳过' }
@@ -188,6 +196,7 @@
     const now = Date.now()
     // 可用判定跟后端一致：能自动续期的算可用；否则看登录/令牌到期时间。
     const usable = rows.filter((a) => {
+      if (a.lapsed) return false
       if (a.autoRenew) return true
       const at = Number(a.expires) || Number(a.tokenExpires) || 0
       return !at || at > now
@@ -254,16 +263,19 @@
     usage.append(bar)
     d.append(usage)
     // 自动续期的账号（如 MiniMax）不报令牌剩余天数：短命访问令牌由刷新令牌续期，报天数是误导。
-    const autoRenew = Boolean(a.autoRenew)
+    // lapsed：magpie 已标「需重新登录」，不再说有效。
+    const autoRenew = Boolean(a.autoRenew) && !a.lapsed
     const tokenDead = Number(a.tokenExpires) > 0 && Number(a.tokenExpires) <= Date.now()
     const dl = autoRenew ? null : loginDays(a.expires)
-    const leftCls = autoRenew ? '' : dl == null ? '' : dl <= 0 ? 'bad' : dl <= 3 ? 'warn' : ''
-    const leftText = autoRenew
-      ? '登录态：有效（自动续期）'
-      : dl == null ? (tokenDead ? '登录已过期' : '登录未知') : dl <= 0 ? '登录已过期' : `登录剩余 ${dl} 天`
+    const leftCls = a.lapsed ? 'bad' : autoRenew ? '' : dl == null ? '' : dl <= 0 ? 'bad' : dl <= 3 ? 'warn' : ''
+    const leftText = a.lapsed
+      ? `需重新登录 · ${fmtDateTime(a.lapsedAt)}`
+      : autoRenew
+        ? '登录态：有效（自动续期）'
+        : dl == null ? (tokenDead ? '登录已过期' : '登录未知') : dl <= 0 ? '登录已过期' : `登录剩余 ${dl} 天`
     const meta = el('div', 'mm-meta')
     meta.append(el('span', `mm-exp ${leftCls}`.trim(), leftText))
-    if (!autoRenew) meta.append(el('span', 'mm-exp', `到期 ${fmtDate(a.expires)}`))
+    if (!autoRenew && !a.lapsed) meta.append(el('span', 'mm-exp', `到期 ${fmtDate(a.expires)}`))
     d.append(meta)
     const line = el('div', 'mm-today')
     line.append(el('span', null, `今日所得 +${fmtNum(a.todayEarned)}`))
@@ -303,9 +315,11 @@
     who.append(el('span', 'avatar sm', initial(a)))
     const names = el('div', 'c-names')
     names.append(el('strong', null, a.accountId || a.uid || a.key))
-    const autoRenew = Boolean(a.autoRenew)
+    const autoRenew = Boolean(a.autoRenew) && !a.lapsed
     const dl = autoRenew ? null : loginDays(a.expires)
-    const loginLabel = autoRenew ? '登录态 有效（自动续期）' : dl != null ? `登录态 ${dl} 天` : '登录态未知'
+    const loginLabel = a.lapsed
+      ? `登录态 需重新登录 · ${fmtDateTime(a.lapsedAt)}`
+      : autoRenew ? '登录态 有效（自动续期）' : dl != null ? `登录态 ${dl} 天` : '登录态未知'
     names.append(el('span', 'sub', [a.plan, loginLabel].filter(Boolean).join(' · ')))
     who.append(names)
     const bal = el('div', 'c-bal')
@@ -318,7 +332,7 @@
     meter.append(fill)
     bal.append(balTop, meter)
     const dots = el('div', 'c-dots')
-    dots.append(dot(autoRenew || dl === null || dl > 0 ? 'ok' : 'warn', '登录'))
+    dots.append(dot(a.lapsed ? 'warn' : autoRenew || dl === null || dl > 0 ? 'ok' : 'warn', a.lapsed ? '需重新登录' : '登录'))
     const st = statusOf(a)
     dots.append(dot(a.checkin && a.checkin.isToday && (a.checkin.outcome === 'claimed' || a.checkin.outcome === 'done') ? 'ok' : '', st[0]))
     const chev = el('span', 'c-chevron')
@@ -328,7 +342,7 @@
     const inner = el('div', 'c-detail-in')
     const grid = el('div', 'c-detail-grid')
     const left = el('div', 'c-col')
-    left.append(secKV('登录态', autoRenew ? ['有效（自动续期）'] : [`到期 ${fmtDate(a.expires)}`, dl != null ? `剩 ${dl} 天` : '']))
+    left.append(secKV('登录态', a.lapsed ? [`需重新登录 · ${fmtDateTime(a.lapsedAt)}`] : autoRenew ? ['有效（自动续期）'] : [`到期 ${fmtDate(a.expires)}`, dl != null ? `剩 ${dl} 天` : '']))
     left.append(secKV('用量', [`已用 ${fmtNum(a.used)} / ${fmtNum(a.limit)}`, `${a.usedPct ?? 0}%`]))
     const right = el('div', 'c-col')
     right.append(secKV('每日签到', [st[0], a.checkin ? `连签 ${a.checkin.streak || 0} 天` : '']))

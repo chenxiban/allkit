@@ -2,6 +2,13 @@
 
 > 以下 v0.5.x 及更早为上游 wbkit 的历史记录；Allkit 自 0.1.1 起独立编号。
 
+## v0.1.6
+
+**掉线账号显示「需重新登录」，不再算可用**
+
+- 修：MiniMax Code 掉了一个号（厂商拒绝登录、magpie 已在 `logins.json` 标 `lapsed`），页面仍显示 11 可用 11。原因是账号列表只读 `plugin-auth.json`（掉线条目还在），`autoRenew` 又让有 refresh token 的账号一律算可用，`quotaError` 401 页面也不渲染。现在读 `logins.json` 的 lapsed（minimax-code / trae-cn / qoder-cn），掉线账号 `autoRenew=false`、不计入「可用」，体检出「需重新登录」红点
+- 新增：掉线账号的卡片/紧凑行显示「需重新登录 · YYYY-MM-DD HH:MM:SS」（第一次看到它掉线的时间，记在 `allkit-lapsed.json`；`logins.json` 的 lapsed 本身没有时间）
+
 ## v0.1.5
 
 **保活不再 28 天不动一次，服务器空转也会自己跑**
