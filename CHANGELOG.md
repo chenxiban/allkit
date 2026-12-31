@@ -2,6 +2,14 @@
 
 > 以下 v0.5.x 及更早为上游 wbkit 的历史记录；Allkit 自 0.1.1 起独立编号。
 
+## v0.1.9
+
+**刷新不再卡在「等新快照」，并把快照生成并发化**
+
+- 修：点「刷新」撞上快照正写到一半时（refreshAt 落在 generatedAt 与文件 mtime 之间），60 秒闸门拿文件 mtime 比较，误判「已是最新」直接跳过——快照不重写，页面永远等 `generatedAt >= stamp`，卡在「刷新中…（等新快照）」。现在闸门拿旧快照的 `generatedAt` 比较（和页面同一个口径），比它新就必须重写
+- 性能：`viewOf` 里三处串行 await 改成并发——旅行快照、各 provider 额度、WorkBuddy 账号额度一起开跑；4 个 provider 的实时额度从串行（~2.3s）改成 `Promise.all`（~0.95s）；`travelSnapshot` 内部 10 个账号从串行改成并发
+- 测试：新增 `test/writeview-refresh.test.mjs`（3 条）锁住刷新闸门口径
+
 ## v0.1.8
 
 **接入 WPS 灵犀（`wps-lingxi`）：额度、签到、保活**
