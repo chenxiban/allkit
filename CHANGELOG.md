@@ -2,6 +2,16 @@
 
 > 以下 v0.5.x 及更早为上游 wbkit 的历史记录；Allkit 自 0.1.1 起独立编号。
 
+## v0.1.8
+
+**接入 WPS 灵犀（`wps-lingxi`）：额度、签到、保活**
+
+- 新增 provider tab「WPS 灵犀」：智点余额 / 已用百分比 / 最早到期那批（临时积分），来源 `quotas.json`，刷新时直连 `lingxi.wps.cn` 实时取一次（带 KSO Cookie 头）
+- 额度主窗口取带 `limit` 的「智点」（`windows[0]` 是 aside 的「临时积分」，没 limit）；余额是千分位字符串 `2,346 智点`，解析前先去逗号
+- 签到状态读 magpie 原生账本 `plugin-checkin.json`（`wps-lingxi|账号键`），不提供手动签到按钮（由 magpie 的 `auth.checkin` 负责）
+- 保活：加进 `KEEPALIVE_PROVIDERS`，模型 `wps-lingxi/deepseek-v4.1-flash-1214`，UA 用 WPS 客户端那一串，提前量 5 分钟
+- `lib/insights.mjs` 的 `USAGE_PREFIXES`、`lib/tools.mjs` 的 provider 枚举同步加 `wps-lingxi`
+
 ## v0.1.7
 
 **掉线时间给真实的那个，摘要带时间列，切区域页签不再串到 WorkBuddy**
