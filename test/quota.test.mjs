@@ -94,3 +94,31 @@ test('asUsage 给出 magpie 的窗口结构且不含任何令牌', () => {
   assert.equal(u.signIn, 'kept')
   assert.equal(JSON.stringify(u).includes('SECRET-TOKEN'), false)
 })
+
+// 刷新时一行 14 个账号一起打上游，workbuddy.ai 回过 429 Too Many Requests：
+// 一次 429 就把整排国际版账号刷成「读不到积分」太亏，退一步重试即可恢复。
+test('429 Too Many Requests 会退避重试；重试成功就不算错误', async () => {
+  const { quotaFor } = await import('../lib/quota.mjs')
+  const orig = globalThis.fetch
+  let n = 0
+  globalThis.fetch = async () => {
+    n++
+    if (n === 1) return new Response('Too Many Requests', { status: 429 })
+    return new Response(
+      JSON.stringify({ code: 0, data: { Response: { Data: { Accounts: [{ PackageName: 'p', CapacityRemain: 5, CapacitySize: 10, CapacityUsed: 5 }] } } } }),
+      { status: 200 },
+    )
+  }
+  try {
+    const sleeps = []
+    const r = await quotaFor('workbuddy-ai', async () => ({ access: 'tok', uid: 'u-429-retry' }), {
+      sleep: async (ms) => { sleeps.push(ms) },
+    })
+    assert.equal(n, 2, '应重试一次')
+    assert.equal(sleeps.length, 1)
+    assert.equal(r.error, undefined, '重试成功不应带错误')
+    assert.equal(r.balance, 5)
+  } finally {
+    globalThis.fetch = orig
+  }
+})

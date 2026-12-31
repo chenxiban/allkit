@@ -2,6 +2,14 @@
 
 > 以下 v0.5.x 及更早为上游 wbkit 的历史记录；Allkit 自 0.1.1 起独立编号。
 
+## v0.1.11
+
+**上游 429（Too Many Requests）退避重试，国际版账号不再整排变「读不到积分」**
+
+- 修：一次刷新时 14 个账号加旅行/其它 provider 一起打，`workbuddy.ai` 会回 429；一次就把 5 个国际版账号全刷成「读不到积分：Too Many Requests」，国际版 tab 空白。
+- `lib/quota.mjs:quotaFor` 对 429（状态码或文案）退避重试两次（0.9s / 2.2s + 抖动）；其他错误行为不变。
+- 测试 `test/quota.test.mjs` 加一条 429 重试用例。
+
 ## v0.1.10
 
 **刷新等待改为比对「refreshAt 回显」，不再拿浏览器时钟和服务器时间比**
