@@ -16,8 +16,10 @@
   const V = globalThis.ALLKIT || {}
   const generated = V.generatedAt ? new Date(V.generatedAt).toLocaleString('zh-CN', { hour12: false }) : '—'
 
-  // 快照生成时间（毫秒）；读不到就是 0。
-  const genMs = () => Date.parse(globalThis.ALLKIT?.generatedAt || '') || 0
+  // 快照里回显的「这轮刷新处理的是哪个 refreshAt」；没回显就是 0。
+  // 不拿生成的 generatedAt 跟页面的 Date.now() 比：两边不是同一个时钟（浏览器 vs 服务器），
+  // 差一两秒就永远等不到；也避开快照写到一半的竞态。
+  const ackNow = () => Number(globalThis.ALLKIT?.refreshAt) || 0
 
   const host = document.querySelector('header.top') || document.body.firstElementChild
   if (!host) return
@@ -67,7 +69,7 @@
       const stamp = Date.now()
       markWait(stamp)
       await mp.options.set({ ...cur, refreshAt: stamp })
-      // 插件重载后新快照的 generatedAt 会晚于 stamp；等到就整页重载。
+      // 新快照会回显 stamp（ALLKIT.refreshAt === stamp）；等到就整页重载。
       await waitForSnapshot(stamp)
       try { location.reload() } catch {}
     } catch (e) {
@@ -87,7 +89,7 @@
     for (;;) {
       await sleep(1200)
       const fresh = await probeSnapshot()
-      if (fresh && fresh >= stamp) return true
+      if (fresh === stamp) return true
       if (Date.now() > deadline) return false
     }
   }
@@ -96,7 +98,7 @@
     return new Promise((resolve) => {
       const s = document.createElement('script')
       s.src = `data.js?probe=${Date.now()}`
-      s.onload = () => resolve(genMs())
+      s.onload = () => resolve(ackNow())
       s.onerror = () => resolve(0)
       document.head.appendChild(s)
     })
@@ -106,15 +108,15 @@
 
   // 刷新已被点过、但这次页面加载时快照还没落地（宿主重载把页面换掉了）：
   // 接着等，等到了再重载一次，页面才会显示新数值。
-  if (pendingAt && genMs() < pendingAt && waitKey() !== String(pendingAt)) {
+  if (pendingAt && ackNow() !== pendingAt && waitKey() !== String(pendingAt)) {
     markWait(pendingAt)
     setBusy(true)
     if (genEl) genEl.textContent = '刷新中…（等新快照）'
     waitForSnapshot(pendingAt).then(() => {
       try { location.reload() } catch {}
     })
-  } else if (genMs() >= pendingAt && pendingAt) {
-    // 快照已经比 refreshAt 新，这轮刷新完成了，把记账清掉。
+  } else if (pendingAt && ackNow() === pendingAt) {
+    // 快照已经回显了这次 refreshAt，这轮刷新完成了，把记账清掉。
     markWait('')
   }
 

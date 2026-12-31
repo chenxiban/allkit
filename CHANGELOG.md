@@ -2,6 +2,14 @@
 
 > 以下 v0.5.x 及更早为上游 wbkit 的历史记录；Allkit 自 0.1.1 起独立编号。
 
+## v0.1.10
+
+**刷新等待改为比对「refreshAt 回显」，不再拿浏览器时钟和服务器时间比**
+
+- 修：0.1.9 之后刷新依然卡——页面拿浏览器的 `Date.now()`（stamp）跟快照 `generatedAt`（服务器时钟）比大小，两边时钟差 1–2 秒就永远 `generatedAt < stamp`，等着等着超时。
+- 现在快照里回显本轮处理的 `refreshAt` 原值（`ALLKIT.refreshAt`），页面用 `=== stamp` 判完成，不跨时钟；`writeView` 的闸门也改看旧快照的 `refreshAt` 回显是否等于这次的，处理过就走正常 60 秒闸门。
+- `test/writeview-refresh.test.mjs` 改为回显口径的 4 条。
+
 ## v0.1.9
 
 **刷新不再卡在「等新快照」，并把快照生成并发化**

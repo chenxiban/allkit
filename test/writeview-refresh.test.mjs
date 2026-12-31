@@ -1,11 +1,11 @@
-// writeView 刷新闸门：页面等的是「新快照 generatedAt ≥ 点刷新那一刻」，
-// 闸门必须拿 generatedAt 比较 —— 拿文件 mtime 会把「快照正写到一半时点的刷新」误判成已是最新，
-// 页面就一直卡在「等新快照」。这里锁住两条：refreshAt 比旧 generatedAt 新必重写；否则 60 秒闸门仍生效。
+// writeView 刷新闸门：页面等的是「新快照的 ALLKIT.refreshAt === 我点刷新时写进去的 stamp」。
+// 判断「这次刷新处理过没有」用快照里回显的 refreshAt 原值，不跨时钟比时间
+// （浏览器 Date.now() 和服务器 generatedAt 差一两秒就永远等不到），也不拿 mtime。
 //
 // 作者：sunnychen
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, statSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -30,31 +30,39 @@ function seedSnapshot() {
   return file
 }
 
-test('refreshAt 比旧快照 generatedAt 新 → 即使文件刚写过也要重写（页面在等新快照）', async () => {
+test('新的 refreshAt（旧快照没回显过）→ 即使文件刚写过也要重写，并回显 refreshAt', async () => {
   const file = seedSnapshot()
-  const before = statSync(file).mtimeMs
-  await writeView({ refreshAt: Date.now() }, file)
+  const stamp = Date.now() + 99999 // 故意和服务器时钟差很远也行：比的是回显值
+  await writeView({ refreshAt: stamp }, file)
   const after = readView(file)
   assert.notEqual(after.generatedAt, OLD, '应重写并刷新 generatedAt')
-  assert.ok(Date.parse(after.generatedAt) > 0)
-  // 内容里确实写入了新时间戳（文件被替换）
+  assert.equal(after.refreshAt, stamp, '快照要回显这次处理的 refreshAt')
   assert.ok(readFileSync(file, 'utf8').includes(after.generatedAt))
-  assert.ok(statSync(file).mtimeMs >= before)
 })
 
-test('refreshAt 不比 generatedAt 新 → 60 秒内直接跳过，不重写', async () => {
+test('没有 refreshAt → 60 秒内直接跳过，不重写', async () => {
   const file = seedSnapshot()
-  await writeView({ refreshAt: Date.parse(OLD) - 1000 }, file)
+  await writeView({}, file)
   const after = readView(file)
   assert.equal(after.generatedAt, OLD, '不该被重写')
 })
 
-test('刚刷新完的同一 refreshAt 再来一次 → 不再重写（防重载循环）', async () => {
+test('同一个 refreshAt 处理过之后再来 → 不再重写（防重载循环）', async () => {
   const file = seedSnapshot()
   const stamp = Date.now()
   await writeView({ refreshAt: stamp }, file)
-  const first = readView(file).generatedAt
-  assert.notEqual(first, OLD)
+  const first = readView(file)
+  assert.equal(first.refreshAt, stamp)
   await writeView({ refreshAt: stamp }, file)
-  assert.equal(readView(file).generatedAt, first, '同一个 refreshAt 不应重复生成')
+  assert.equal(readView(file).generatedAt, first.generatedAt, '同一个 refreshAt 不应重复生成')
+})
+
+test('新的 refreshAt 比回显的大 → 又该重写', async () => {
+  const file = seedSnapshot()
+  const s1 = 1000
+  await writeView({ refreshAt: s1 }, file)
+  assert.equal(readView(file).refreshAt, s1)
+  const s2 = 2000
+  await writeView({ refreshAt: s2 }, file)
+  assert.equal(readView(file).refreshAt, s2)
 })
